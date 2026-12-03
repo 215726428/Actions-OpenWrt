@@ -1,5 +1,6 @@
 #!/bin/bash
-sed -i '$a src-git smpackage https://github.com' feeds.conf.default
-sed -i '$a src-git small https://github.com' feeds.conf.default
-sed -i '$a src-git nikki https://github.com' feeds.conf.default
-sed -i '$a src-git momo https://github.com' feeds.conf.default
+U="https://github.com"
+echo "src-git smpackage $U/kenzok8/small-package" >> feeds.conf.default
+echo "src-git small $U/kenzok8/small" >> feeds.conf.default
+echo "src-git nikki $U/nikkinikki-org/OpenWrt-nikki.git;main" >> feeds.conf.default
+echo "src-git momo $U/nikkinikki-org/OpenWrt-momo.git;main" >> feeds.conf.default
