@@ -8,9 +8,10 @@ cp -rf /tmp/momo_repo/sing-box feeds/packages/net/sing-box 2>/dev/null || git cl
 [ ! -d feeds/packages/net/sing-box ] && cp -rf /tmp/kenzo_repo/sing-box feeds/packages/net/sing-box
 
 # 2. 直接补全 ssr-plus 所需的 3proxy 源码
+# 2. 直接补全 ssr-plus 所需的 3proxy 源码（从 kenzo 源获取）
 rm -rf feeds/packages/net/3proxy
-git clone --depth=1 https://github.com/fw876/helloworld.git /tmp/ssr_repo
-cp -rf /tmp/ssr_repo/3proxy feeds/packages/net/3proxy
+[ ! -d /tmp/kenzo_repo ] && git clone --depth=1 https://github.com/kenzok8/openwrt-packages.git /tmp/kenzo_repo
+cp -rf /tmp/kenzo_repo/3proxy feeds/packages/net/3proxy
 
 # 3. 刷新索引
 ./scripts/feeds update -i
