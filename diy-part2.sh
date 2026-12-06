@@ -8,7 +8,8 @@ cp -rf /tmp/momo_repo/sing-box feeds/packages/net/sing-box 2>/dev/null || git cl
 [ ! -d feeds/packages/net/sing-box ] && cp -rf /tmp/kenzo_repo/sing-box feeds/packages/net/sing-box
 
 # 2. 移除 ssr-plus 对已失效包 3proxy 的强制依赖
-sed -i 's/+3proxy//g' feeds/small/luci-app-ssr-plus/Makefile feeds/helloworld/luci-app-ssr-plus/Makefile 2>/dev/null
+find feeds/ package/ -name "Makefile" -path "*luci-app-ssr-plus*" -exec sed -i '/3proxy/d' {} +
+
 # 3. 刷新索引
 ./scripts/feeds update -i
 ./scripts/feeds install -a
