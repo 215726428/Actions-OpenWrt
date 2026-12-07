@@ -1,15 +1,82 @@
 #!/bin/bash
+#
+# Copyright (c) 2019-2026 P3TERX <https://p3terx.com>
+# Description: OpenWrt DIY script part 2 (After Update feeds)
+#
+
+# =========================================================
+# 1. 解决第三方插件依赖冲突
+# =========================================================
+
+# 替换官方旧版 sing-box，优先使用 momo/kenzo 源的新版 (>=1.15.0) 以兼容 HomeProxy 与 Momo
+rm -rf feeds/packages/net/sing-box
+if [ -d "feeds/momo/sing-box" ]; then
+    cp -rf feeds/momo/sing-box feeds/packages/net/sing-box
+elif [ -d "feeds/kenzo/sing-box" ]; then
+    cp -rf feeds/kenzo/sing-box feeds/packages/net/sing-box
+fi
+
+# 剔除 luci-app-ssr-plus 对失效包 3proxy 的依赖
+SSR_MAKEFILE=$(find feeds/ -path "*luci-app-ssr-plus/Makefile" | head -n 1)
+if [ -n "$SSR_MAKEFILE" ]; then
+    sed -i 's/+3proxy//g' "$SSR_MAKEFILE"
+    sed -i '/3proxy/d' "$SSR_MAKEFILE"
+fi
+
+# =========================================================
+# 2. 网络与系统基础定制 (10.0.0.2 / 简体中文 / 北京时区)
+# =========================================================
+
+# 修改默认后台 IP 为 10.0.0.2
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
 
-# 1. 用最新的 sing-box 源码替换官方旧版（满足 homeproxy >= 1.15.0 和 momo）
-rm -rf feeds/packages/net/sing-box
-git clone --depth=1 https://github.com/nikkinikki-org/OpenWrt-momo.git /tmp/momo_repo
-cp -rf /tmp/momo_repo/sing-box feeds/packages/net/sing-box 2>/dev/null || git clone --depth=1 https://github.com/kenzok8/openwrt-packages.git /tmp/kenzo_repo
-[ ! -d feeds/packages/net/sing-box ] && cp -rf /tmp/kenzo_repo/sing-box feeds/packages/net/sing-box
+# 修改默认主机名为 Luckychen-Router
+sed -i "s/hostname='OpenWrt'/hostname='Luckychen-Router'/g" package/base-files/files/bin/config_generate
 
-# 2. 移除 ssr-plus 对已失效包 3proxy 的强制依赖
-find feeds/ package/ -name "Makefile" -path "*luci-app-ssr-plus*" -exec sed -i '/3proxy/d' {} +
+# 设置默认界面语言为简体中文 (zh_cn)
+sed -i "s/option lang 'auto'/option lang 'zh_cn'/g" feeds/luci/modules/luci-base/root/etc/config/luci
 
-# 3. 刷新索引
-./scripts/feeds update -i
-./scripts/feeds install -a
+# 设置默认时区为 CST-8 (Asia/Shanghai)
+sed -i "s/timezone='UTC'/timezone='CST-8'/g" package/base-files/files/bin/config_generate
+sed -i "/timezone='CST-8'/a\\t\tset system.@system[-1].zonename='Asia/Shanghai'" package/base-files/files/bin/config_generate
+
+# =========================================================
+# 3. 专属个性化签名 (By Luckychen)
+# =========================================================
+
+# 修改系统概览固件版本号与描述
+BUILD_DATE=$(date +%y.%m.%d)
+sed -i "s/DISTRIB_REVISION='.*'/DISTRIB_REVISION='R${BUILD_DATE} By Luckychen'/g" package/base-files/files/etc/openwrt_release
+sed -i "s/DISTRIB_DESCRIPTION='.*'/DISTRIB_DESCRIPTION='OpenWrt 佛跳墙完全体 '/g" package/base-files/files/etc/openwrt_release
+
+# 写入 Luckychen 专属 SSH / TTYD 登录 Banner
+cat << 'EOF' > package/base-files/files/etc/banner
+  _                _              _                
+
+ | |   _   _  ___ | | ___   _ ___| |__   ___ _ __  
+ | |  | | | |/ __|| |/ / | | / __| '_ \ / _ \ '_ \ 
+ | |__| |_| | (__ |   <| |_| \__ \ | | |  __/ | | |
+ |_____\__,_|\___||_|\_\\__, |___/_| |_|\___|_| |_|
+                        |___/                      
+ -----------------------------------------------------
+  OpenWrt 25.12 佛跳墙完全体 | x86_64 ESXi Special
+  Built by: Luckychen | Kernel 6.12 | 2GB RootFS
+ -----------------------------------------------------
+EOF
+
+# 在 LuCI 网页后台底部页脚添加署名 (兼容 ucode 与旧版 luasrc)
+for FOOTER in \
+    "feeds/luci/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut" \
+    "feeds/luci/themes/luci-theme-bootstrap/luasrc/view/themes/bootstrap/footer.htm"; do
+    if [ -f "$FOOTER" ]; then
+        sed -i 's|<%= ver.distversion %>|<%= ver.distversion %> / Compiled by Luckychen|g' "$FOOTER"
+        sed -i 's|<%=ver.distversion%>|<%=ver.distversion%> / Compiled by Luckychen|g' "$FOOTER"
+    fi
+done
+# =========================================================
+# 4. 自动兜底：全量勾选所有已启用插件的简体中文包 (防漏防错名)
+# =========================================================
+# 扫描 feeds 中所有简体中文语言包并自动追加到 .config
+find feeds/ -type f -name "Makefile" | xargs grep -h "luci-i18n-.*-zh-cn" 2>/dev/null | \
+sed -n 's/.*\(luci-i18n-[a-zA-Z0-9_-]*-zh-cn\).*/CONFIG_PACKAGE_\1=y/p' | \
+sort -u >> .config
