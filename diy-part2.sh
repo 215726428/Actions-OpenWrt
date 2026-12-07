@@ -73,10 +73,25 @@ for FOOTER in \
         sed -i 's|<%=ver.distversion%>|<%=ver.distversion%> / Compiled by Luckychen|g' "$FOOTER"
     fi
 done
+
 # =========================================================
 # 4. 自动兜底：全量勾选所有已启用插件的简体中文包 (防漏防错名)
 # =========================================================
+
 # 扫描 feeds 中所有简体中文语言包并自动追加到 .config
 find feeds/ -type f -name "Makefile" | xargs grep -h "luci-i18n-.*-zh-cn" 2>/dev/null | \
 sed -n 's/.*\(luci-i18n-[a-zA-Z0-9_-]*-zh-cn\).*/CONFIG_PACKAGE_\1=y/p' | \
 sort -u >> .config
+
+# =========================================================
+# 5. 仅错开备用插件默认端口 (保留 PassWall/SSR/HomeProxy/OpenClash 原厂默认)
+# =========================================================
+
+# PassWall2 默认本地 Socks 端口改为 1082
+find feeds/ -path "*luci-app-passwall2*" -type f -exec sed -i "s/'1080'/'1082'/g" {} +
+
+# Momo 默认代理端口改为 7892，面板端口改为 9092
+find feeds/ -path "*luci-app-momo*" -type f -exec sed -i "s/7890/7892/g; s/9090/9092/g" {} +
+
+# Nikki 默认代理端口改为 7894，面板端口改为 9094
+find feeds/ -path "*luci-app-nikki*" -type f -exec sed -i "s/7890/7894/g; s/9090/9094/g" {} +
