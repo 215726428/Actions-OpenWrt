@@ -15,7 +15,6 @@ if [ -n "$NEW_SINGBOX" ] && [ -f "$NEW_SINGBOX/Makefile" ]; then
     cp -rf "$NEW_SINGBOX" feeds/packages/net/sing-box
 fi
 
-
 # 剔除 luci-app-ssr-plus 对失效包 3proxy 的依赖
 SSR_MAKEFILE=$(find feeds/ -path "*luci-app-ssr-plus/Makefile" | head -n 1)
 if [ -n "$SSR_MAKEFILE" ]; then
@@ -27,29 +26,33 @@ fi
 # 2. 网络与系统基础定制 (10.0.0.2 / 简体中文 / 北京时区)
 # =========================================================
 
-# 修改默认后台 IP 为 10.0.0.2
+# 修改默认后台 IP 为 10.0.0.2，主机名为 Luckychen-Router
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
-
-# 修改默认主机名为 Luckychen-Router
 sed -i "s/hostname='OpenWrt'/hostname='Luckychen-Router'/g" package/base-files/files/bin/config_generate
 
-# 设置默认界面语言为简体中文 (zh_cn)
+# 设置默认界面语言为简体中文 & 北京时区
 sed -i "s/option lang 'auto'/option lang 'zh_cn'/g" feeds/luci/modules/luci-base/root/etc/config/luci
-
-# 设置默认时区为 CST-8 (Asia/Shanghai)
 sed -i "s/timezone='UTC'/timezone='CST-8'/g" package/base-files/files/bin/config_generate
 sed -i "/timezone='CST-8'/a\\t\tset system.@system[-1].zonename='Asia/Shanghai'" package/base-files/files/bin/config_generate
+
+# 写入首次开机自动初始化脚本 (确保简体中文、Argon主题在首次开机后100%锁定生效)
+mkdir -p package/base-files/files/etc/uci-defaults
+cat << 'EOF' > package/base-files/files/etc/uci-defaults/99-luckychen-init
+uci set luci.main.lang='zh_cn'
+uci set luci.main.mediaurlbase='/luci-static/argon'
+uci commit luci
+rm -rf /tmp/luci-*
+exit 0
+EOF
 
 # =========================================================
 # 3. 专属个性化签名 (By Luckychen)
 # =========================================================
 
-# 修改系统概览固件版本号与描述
 BUILD_DATE=$(date +%y.%m.%d)
 sed -i "s/DISTRIB_REVISION='.*'/DISTRIB_REVISION='R${BUILD_DATE} By Luckychen'/g" package/base-files/files/etc/openwrt_release
 sed -i "s/DISTRIB_DESCRIPTION='.*'/DISTRIB_DESCRIPTION='OpenWrt 佛跳墙完全体 '/g" package/base-files/files/etc/openwrt_release
 
-# 写入 Luckychen 专属 SSH / TTYD 登录 Banner
 cat << 'EOF' > package/base-files/files/etc/banner
   _                _              _                
 
@@ -64,10 +67,11 @@ cat << 'EOF' > package/base-files/files/etc/banner
  -----------------------------------------------------
 EOF
 
-# 在 LuCI 网页后台底部页脚添加署名 (兼容 ucode 与旧版 luasrc)
 for FOOTER in \
     "feeds/luci/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut" \
-    "feeds/luci/themes/luci-theme-bootstrap/luasrc/view/themes/bootstrap/footer.htm"; do
+    "feeds/luci/themes/luci-theme-bootstrap/luasrc/view/themes/bootstrap/footer.htm" \
+    "package/luci-theme-argon/ucode/template/themes/argon/footer.ut" \
+    "package/luci-theme-argon/luasrc/view/themes/argon/footer.htm"; do
     if [ -f "$FOOTER" ]; then
         sed -i 's|<%= ver.distversion %>|<%= ver.distversion %> / Compiled by Luckychen|g' "$FOOTER"
         sed -i 's|<%=ver.distversion%>|<%=ver.distversion%> / Compiled by Luckychen|g' "$FOOTER"
@@ -75,23 +79,28 @@ for FOOTER in \
 done
 
 # =========================================================
-# 4. 自动兜底：全量勾选所有已启用插件的简体中文包 (防漏防错名)
+# 4. 精准检测翻译目录并写入底层 target.mk 必装列表 (100% 零漏包零报错)
 # =========================================================
 
-# 扫描 feeds 中所有简体中文语言包并自动追加到 .config
-find feeds/ -type f -name "Makefile" | xargs grep -h "luci-i18n-.*-zh-cn" 2>/dev/null | \
-sed -n 's/.*\(luci-i18n-[a-zA-Z0-9_-]*-zh-cn\).*/CONFIG_PACKAGE_\1=y/p' | \
-sort -u >> .config
+# 注入 Argon 主题与基础系统中文包
+for base_pkg in luci-theme-argon luci-app-argon-config luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn; do
+    sed -i "s/DEFAULT_PACKAGES:=/DEFAULT_PACKAGES:=$base_pkg /g" include/target.mk
+done
+
+# 逐个核对所有已选插件的源码目录中是否存在 po/zh_Hans 或 po/zh-cn，存在则注入必装列表
+APP_LIST="argon-config passwall passwall2 homeproxy ssr-plus openclash mosdns momo nikki oaf eqos access-control control-weburl upnp diskman ddns ttyd vlmcsd tailscale zerotier"
+
+for app in $APP_LIST; do
+    APP_DIR=$(find feeds/ package/ -maxdepth 4 -type d -name "luci-app-$app" | head -n 1)
+    if [ -n "$APP_DIR" ] && { [ -d "$APP_DIR/po/zh_Hans" ] || [ -d "$APP_DIR/po/zh-cn" ]; }; then
+        sed -i "s/DEFAULT_PACKAGES:=/DEFAULT_PACKAGES:=luci-i18n-$app-zh-cn /g" include/target.mk
+    fi
+done
 
 # =========================================================
 # 5. 仅错开备用插件默认端口 (保留 PassWall/SSR/HomeProxy/OpenClash 原厂默认)
 # =========================================================
 
-# PassWall2 默认本地 Socks 端口改为 1082
 find feeds/ -path "*luci-app-passwall2*" -type f -exec sed -i "s/'1080'/'1082'/g" {} +
-
-# Momo 默认代理端口改为 7892，面板端口改为 9092
 find feeds/ -path "*luci-app-momo*" -type f -exec sed -i "s/7890/7892/g; s/9090/9092/g" {} +
-
-# Nikki 默认代理端口改为 7894，面板端口改为 9094
 find feeds/ -path "*luci-app-nikki*" -type f -exec sed -i "s/7890/7894/g; s/9090/9094/g" {} +
