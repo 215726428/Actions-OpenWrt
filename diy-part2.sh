@@ -1,30 +1,110 @@
-# ==============================================================================
-# 【Luckychen 终极完全体增强补丁】解决所有已发现的 25.12 + 旁路由 + VPN 痛点
-# ==============================================================================
+#!/bin/bash
+#
+# Copyright (c) 2019-2024 P3TERX <https://p3terx.com>
+#
+# This is free software, licensed under the MIT License.
+# See /LICENSE for more information.
+#
+# File name: diy-part2.sh
+# Description: OpenWrt 25.12 佛跳墙完全体（Argon 全中文版 + 旁路由/VPN 终极固化）
+#
 
-# 1. 解决 OpenWrt 25.12 在线 apk update 拉取不存在的第三方源导致 error 4 的问题
+# ================= 1. 基础网络、主机名、时区与默认主题 =================
+# 修改默认 LAN 口 IP 为 10.0.0.2
+sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
+
+# 修改主机名为 Luckychen-Router
+sed -i 's/OpenWrt/Luckychen-Router/g' package/base-files/files/bin/config_generate
+
+# 设置默认主题为 Argon
+sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' feeds/luci/collections/luci/Makefile 2>/dev/null || true
+sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' feeds/luci/collections/luci-ssl-openssl/Makefile 2>/dev/null || true
+
+# ================= 2. 植入专属签名 "By Luckychen" =================
+# 2.1 系统版本号描述注入
+sed -i "s/DISTRIB_DESCRIPTION='*.*'/DISTRIB_DESCRIPTION='OpenWrt 25.12 By Luckychen '/g" package/base-files/files/etc/openwrt_release 2>/dev/null || true
+
+# 2.2 SSH / TTYD 登录 Banner 定制
+cat << 'EOF' > package/base-files/files/etc/banner
+  _______                     ________        __
+
+ |       |.-----.-----.-----.|  |  |  |.----.|  |_
+ |   -   ||  _  |  -__|     ||  |  |  ||   _||   _|
+ |_______||   __|_____|__|__||________||__|  |____|
+          |__| W I R E L E S S   F R E E D O M
+ -----------------------------------------------------
+  OpenWrt 25.12 佛跳墙完全体 | Built By Luckychen
+ -----------------------------------------------------
+EOF
+
+# 2.3 LuCI 网页页脚植入专属签名
+find feeds/luci/themes/luci-theme-argon -type f -name "footer*" -exec sed -i 's|Powered by|By Luckychen \& Powered by|g' {} + 2>/dev/null || true
+
+# ================= 3. 核心依赖修复与新版 sing-box 替换 =================
+# 3.1 替换官方老旧 sing-box 为第三方源最新版
+rm -rf feeds/packages/net/sing-box
+SB_PATH=$(find package/ feeds/ -maxdepth 4 -type d -name "sing-box" | head -n 1)
+if [ -n "$SB_PATH" ]; then
+    cp -rf "$SB_PATH" feeds/packages/net/sing-box
+    echo ">>> 已成功替换最新版 sing-box: $SB_PATH"
+fi
+
+# 3.2 剔除 ssr-plus 对失效包 3proxy 的依赖
+SSR_MK=$(find package/ feeds/ -maxdepth 4 -path "*/luci-app-ssr-plus/Makefile" | head -n 1)
+if [ -n "$SSR_MK" ]; then
+    sed -i 's/+3proxy//g' "$SSR_MK"
+    echo ">>> 已剔除 ssr-plus 的 3proxy 依赖"
+fi
+
+# ================= 4. 全量扫描简体中文包并强制写入底层必装列表 =================
+I18N_PKGS="luci-theme-argon luci-app-argon-config luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-tailscale-community-zh-cn"
+for dir in $(find package/ feeds/ -maxdepth 4 -type d \( -name "zh_Hans" -o -name "zh-cn" \) 2>/dev/null); do
+    pkg_dir=$(dirname "$(dirname "$dir")")
+    pkg_name=$(basename "$pkg_dir")
+    if [[ "$pkg_name" == luci-app-* ]]; then
+        i18n_name="luci-i18n-${pkg_name#luci-app-}-zh-cn"
+        I18N_PKGS="$I18N_PKGS $i18n_name"
+    fi
+done
+I18N_PKGS=$(echo "$I18N_PKGS" | tr ' ' '\n' | sort -u | tr '\n' ' ')
+sed -i "s/^DEFAULT_PACKAGES:=/DEFAULT_PACKAGES:=${I18N_PKGS} /g" include/target.mk
+
+# ================= 5. 首次开机初始化脚本（旁路由、中文、VPN、防冲突全固化） =================
 mkdir -p files/etc/uci-defaults
-cat << 'EOF' >> files/etc/uci-defaults/99-luckychen-init
+cat << 'EOF' > files/etc/uci-defaults/99-luckychen-init
+#!/bin/sh
 
-# --- 修复 apk 软件源（注释掉本地自定义第三方源，保留官方源开箱可用） ---
+# 5.1 锁定系统简体中文、北京时区与 Argon 主题
+uci set luci.main.lang='zh_cn'
+uci set luci.main.mediaurlbase='/luci-static/argon'
+uci set system.@system[0].hostname='Luckychen-Router'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci set system.@system[0].timezone='CST-8'
+
+# 5.2 修复 OpenWrt 25.12 在线 apk update 拉取本地自定义源报错 error 4
 sed -i '/helloworld\|kenzo\|momo\|nikki\|oaf\|small/s/^/#/' /etc/apk/repositories.d/*.list 2>/dev/null || true
 
-# --- 解决 OpenWrt 25.12 netifd 自动抹除 tailscale0 虚拟网卡 IPv4 地址的 Bug ---
+# 5.3 解决 OpenWrt 25.12 netifd 自动抹除 tailscale0 虚拟网卡 IPv4 地址的 Bug
 uci set network.tailscale=interface
 uci set network.tailscale.proto='none'
 uci set network.tailscale.device='tailscale0'
 
-# --- 预设旁路由网络防环路与双栈基础（网关指向 iKuai 10.0.0.1，关闭 LAN DHCP） ---
+# 5.4 预设旁路由网络防环路与双栈基础（网关指向 iKuai 10.0.0.1，关闭 LAN DHCP）
 uci set network.lan.gateway='10.0.0.1'
 uci add_list network.lan.dns='223.5.5.5'
 uci set dhcp.lan.ignore='1'
 
-# --- 开启 LAN 区域 IP 动态伪装（保证旁路由NAT及 Tailscale 访问内网 10.0.0.x 正常回包） ---
+# 5.5 开启 LAN 区域 IP 动态伪装与内核 IPv4/IPv6 全局转发（保证旁路由 NAT 及 Tailscale 内网回包）
 uci set firewall.@zone[0].masq='1'
-uci set net.ipv4.ip_forward=1
+sysctl -w net.ipv4.ip_forward=1
+sysctl -w net.ipv6.conf.all.forwarding=1
+grep -q "net.ipv4.ip_forward=1" /etc/sysctl.conf || echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf
 
-# --- 首次开机自动禁用非主力科学插件与 ZeroTier 自启（避免端口冲突与内存占用） ---
+# 5.6 首次开机自动禁用非主力科学插件与 ZeroTier 自启（避免端口冲突与内存占用）
 uci set zerotier.global.enabled='0'
+
+uci commit luci
+uci commit system
 uci commit network
 uci commit dhcp
 uci commit firewall
@@ -38,7 +118,7 @@ done
 exit 0
 EOF
 
-# 2. 原生注入全简体中文【VPN -> ZeroTier】LuCI 网页管理界面（零第三方依赖，永不报错）
+# ================= 6. 原生注入全简体中文【VPN -> ZeroTier】LuCI 网页管理界面 =================
 mkdir -p files/usr/share/luci/menu.d files/usr/share/rpcd/acl.d files/www/luci-static/resources/view/zerotier
 
 cat << 'EOF' > files/usr/share/luci/menu.d/luci-app-zerotier.json
