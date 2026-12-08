@@ -1,106 +1,125 @@
-#!/bin/bash
-#
-# Copyright (c) 2019-2026 P3TERX <https://p3terx.com>
-# Description: OpenWrt DIY script part 2 (After Update feeds)
-#
+# ==============================================================================
+# 【Luckychen 终极完全体增强补丁】解决所有已发现的 25.12 + 旁路由 + VPN 痛点
+# ==============================================================================
 
-# =========================================================
-# 1. 解决第三方插件依赖冲突
-# =========================================================
+# 1. 解决 OpenWrt 25.12 在线 apk update 拉取不存在的第三方源导致 error 4 的问题
+mkdir -p files/etc/uci-defaults
+cat << 'EOF' >> files/etc/uci-defaults/99-luckychen-init
 
-# 全自动搜索第三方源中最新版的 sing-box 并替换官方版本 (确保路径存在且包含 Makefile)
-NEW_SINGBOX=$(find feeds/ -path "*/sing-box/Makefile" ! -path "feeds/packages/*" | head -n 1 | xargs dirname 2>/dev/null)
-if [ -n "$NEW_SINGBOX" ] && [ -f "$NEW_SINGBOX/Makefile" ]; then
-    rm -rf feeds/packages/net/sing-box
-    cp -rf "$NEW_SINGBOX" feeds/packages/net/sing-box
-fi
+# --- 修复 apk 软件源（注释掉本地自定义第三方源，保留官方源开箱可用） ---
+sed -i '/helloworld\|kenzo\|momo\|nikki\|oaf\|small/s/^/#/' /etc/apk/repositories.d/*.list 2>/dev/null || true
 
-# 剔除 luci-app-ssr-plus 对失效包 3proxy 的依赖
-SSR_MAKEFILE=$(find feeds/ -path "*luci-app-ssr-plus/Makefile" | head -n 1)
-if [ -n "$SSR_MAKEFILE" ]; then
-    sed -i 's/+3proxy//g' "$SSR_MAKEFILE"
-    sed -i '/3proxy/d' "$SSR_MAKEFILE"
-fi
+# --- 解决 OpenWrt 25.12 netifd 自动抹除 tailscale0 虚拟网卡 IPv4 地址的 Bug ---
+uci set network.tailscale=interface
+uci set network.tailscale.proto='none'
+uci set network.tailscale.device='tailscale0'
 
-# =========================================================
-# 2. 网络与系统基础定制 (10.0.0.2 / 简体中文 / 北京时区)
-# =========================================================
+# --- 预设旁路由网络防环路与双栈基础（网关指向 iKuai 10.0.0.1，关闭 LAN DHCP） ---
+uci set network.lan.gateway='10.0.0.1'
+uci add_list network.lan.dns='223.5.5.5'
+uci set dhcp.lan.ignore='1'
 
-# 修改默认后台 IP 为 10.0.0.2，主机名为 Luckychen-Router
-sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
-sed -i "s/hostname='OpenWrt'/hostname='Luckychen-Router'/g" package/base-files/files/bin/config_generate
+# --- 开启 LAN 区域 IP 动态伪装（保证旁路由NAT及 Tailscale 访问内网 10.0.0.x 正常回包） ---
+uci set firewall.@zone[0].masq='1'
+uci set net.ipv4.ip_forward=1
 
-# 设置默认界面语言为简体中文 & 北京时区
-sed -i "s/option lang 'auto'/option lang 'zh_cn'/g" feeds/luci/modules/luci-base/root/etc/config/luci
-sed -i "s/timezone='UTC'/timezone='CST-8'/g" package/base-files/files/bin/config_generate
-sed -i "/timezone='CST-8'/a\\t\tset system.@system[-1].zonename='Asia/Shanghai'" package/base-files/files/bin/config_generate
+# --- 首次开机自动禁用非主力科学插件与 ZeroTier 自启（避免端口冲突与内存占用） ---
+uci set zerotier.global.enabled='0'
+uci commit network
+uci commit dhcp
+uci commit firewall
+uci commit zerotier
 
-# 写入首次开机自动初始化脚本 (确保简体中文、Argon主题在首次开机后100%锁定生效)
-mkdir -p package/base-files/files/etc/uci-defaults
-cat << 'EOF' > package/base-files/files/etc/uci-defaults/99-luckychen-init
-uci set luci.main.lang='zh_cn'
-uci set luci.main.mediaurlbase='/luci-static/argon'
-uci commit luci
-rm -rf /tmp/luci-*
+/etc/init.d/zerotier disable 2>/dev/null || true
+for svc in passwall passwall2 openclash shadowsocksr momo nikki; do
+    [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc disable
+done
+
 exit 0
 EOF
 
-# =========================================================
-# 3. 专属个性化签名 (By Luckychen)
-# =========================================================
+# 2. 原生注入全简体中文【VPN -> ZeroTier】LuCI 网页管理界面（零第三方依赖，永不报错）
+mkdir -p files/usr/share/luci/menu.d files/usr/share/rpcd/acl.d files/www/luci-static/resources/view/zerotier
 
-BUILD_DATE=$(date +%y.%m.%d)
-sed -i "s/DISTRIB_REVISION='.*'/DISTRIB_REVISION='R${BUILD_DATE} By Luckychen'/g" package/base-files/files/etc/openwrt_release
-sed -i "s/DISTRIB_DESCRIPTION='.*'/DISTRIB_DESCRIPTION='OpenWrt 佛跳墙完全体 '/g" package/base-files/files/etc/openwrt_release
-
-cat << 'EOF' > package/base-files/files/etc/banner
-  _                _              _                
-
- | |   _   _  ___ | | ___   _ ___| |__   ___ _ __  
- | |  | | | |/ __|| |/ / | | / __| '_ \ / _ \ '_ \ 
- | |__| |_| | (__ |   <| |_| \__ \ | | |  __/ | | |
- |_____\__,_|\___||_|\_\\__, |___/_| |_|\___|_| |_|
-                        |___/                      
- -----------------------------------------------------
-  OpenWrt 25.12 佛跳墙完全体 | x86_64 ESXi Special
-  Built by: Luckychen | Kernel 6.12 | 2GB RootFS
- -----------------------------------------------------
+cat << 'EOF' > files/usr/share/luci/menu.d/luci-app-zerotier.json
+{
+	"admin/vpn": {
+		"title": "VPN",
+		"order": 45,
+		"action": {
+			"type": "firstchild",
+			"recurse": true
+		}
+	},
+	"admin/vpn/zerotier": {
+		"title": "ZeroTier",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "zerotier/settings"
+		},
+		"depends": {
+			"acl": [ "luci-app-zerotier" ]
+		}
+	}
+}
 EOF
 
-for FOOTER in \
-    "feeds/luci/themes/luci-theme-bootstrap/ucode/template/themes/bootstrap/footer.ut" \
-    "feeds/luci/themes/luci-theme-bootstrap/luasrc/view/themes/bootstrap/footer.htm" \
-    "package/luci-theme-argon/ucode/template/themes/argon/footer.ut" \
-    "package/luci-theme-argon/luasrc/view/themes/argon/footer.htm"; do
-    if [ -f "$FOOTER" ]; then
-        sed -i 's|<%= ver.distversion %>|<%= ver.distversion %> / Compiled by Luckychen|g' "$FOOTER"
-        sed -i 's|<%=ver.distversion%>|<%=ver.distversion%> / Compiled by Luckychen|g' "$FOOTER"
-    fi
-done
+cat << 'EOF' > files/usr/share/rpcd/acl.d/luci-app-zerotier.json
+{
+	"luci-app-zerotier": {
+		"description": "Grant UCI and file access for luci-app-zerotier",
+		"read": {
+			"uci": [ "zerotier" ]
+		},
+		"write": {
+			"uci": [ "zerotier" ]
+		}
+	}
+}
+EOF
 
-# =========================================================
-# 4. 精准检测翻译目录并写入底层 target.mk 必装列表 (100% 零漏包零报错)
-# =========================================================
+cat << 'EOF' > files/www/luci-static/resources/view/zerotier/settings.js
+'use strict';
+'require view';
+'require form';
+'require uci';
 
-# 注入 Argon 主题与基础系统中文包
-for base_pkg in luci-theme-argon luci-app-argon-config luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn; do
-    sed -i "s/DEFAULT_PACKAGES:=/DEFAULT_PACKAGES:=$base_pkg /g" include/target.mk
-done
+return view.extend({
+	load: function() {
+		return uci.load('zerotier');
+	},
+	render: function() {
+		var m, s, o;
+		m = new form.Map('zerotier', _('ZeroTier 异地组网'),
+			_('ZeroTier 是一个基于 P2P 的虚拟局域网内网穿透工具，平时禁用不占内存，随时开启即可加入虚拟网络。'));
 
-# 逐个核对所有已选插件的源码目录中是否存在 po/zh_Hans 或 po/zh-cn，存在则注入必装列表
-APP_LIST="argon-config passwall passwall2 homeproxy ssr-plus openclash mosdns momo nikki oaf eqos access-control control-weburl upnp diskman ddns ttyd vlmcsd tailscale zerotier"
+		s = m.section(form.NamedSection, 'global', 'zerotier', _('全局设置'));
+		s.addremove = false;
 
-for app in $APP_LIST; do
-    APP_DIR=$(find feeds/ package/ -maxdepth 4 -type d -name "luci-app-$app" | head -n 1)
-    if [ -n "$APP_DIR" ] && { [ -d "$APP_DIR/po/zh_Hans" ] || [ -d "$APP_DIR/po/zh-cn" ]; }; then
-        sed -i "s/DEFAULT_PACKAGES:=/DEFAULT_PACKAGES:=luci-i18n-$app-zh-cn /g" include/target.mk
-    fi
-done
+		o = s.option(form.Flag, 'enabled', _('启用 ZeroTier'), _('勾选后点击“保存并应用”即可启动 ZeroTier 服务。'));
+		o.rmempty = false;
 
-# =========================================================
-# 5. 仅错开备用插件默认端口 (保留 PassWall/SSR/HomeProxy/OpenClash 原厂默认)
-# =========================================================
+		o = s.option(form.Flag, 'nat', _('自动允许客户端 NAT'), _('允许异地组网客户端通过本机访问内网（10.0.0.0/24）其他设备。'));
+		o.rmempty = false;
 
-find feeds/ -path "*luci-app-passwall2*" -type f -exec sed -i "s/'1080'/'1082'/g" {} +
-find feeds/ -path "*luci-app-momo*" -type f -exec sed -i "s/7890/7892/g; s/9090/9092/g" {} +
-find feeds/ -path "*luci-app-nikki*" -type f -exec sed -i "s/7890/7894/g; s/9090/9094/g" {} +
+		s = m.section(form.TypedSection, 'network', _('虚拟网络列表'));
+		s.anonymous = true;
+		s.addremove = true;
+
+		o = s.option(form.Value, 'id', _('16位网络 ID (Network ID)'), _('请填写 ZeroTier Central 控制台分配的 16 位网络 ID。'));
+		o.datatype = 'and(hexstring,rangelength(16,16))';
+		o.rmempty = false;
+
+		o = s.option(form.Flag, 'allow_managed', _('允许分配托管 IP'), _('允许 ZeroTier 控制器为本机分配虚拟局域网 IP。'));
+		o.default = '1';
+
+		o = s.option(form.Flag, 'allow_default', _('允许默认路由'), _('允许将本机所有外网流量路由至 ZeroTier 出口节点。'));
+		o.default = '0';
+
+		return m.render();
+	}
+});
+EOF
+
+chmod +x files/etc/uci-defaults/99-luckychen-init
