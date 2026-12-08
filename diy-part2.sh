@@ -8,12 +8,11 @@
 # 1. 解决第三方插件依赖冲突
 # =========================================================
 
-# 替换官方旧版 sing-box，优先使用 momo/kenzo 源的新版 (>=1.15.0) 以兼容 HomeProxy 与 Momo
-rm -rf feeds/packages/net/sing-box
-if [ -d "feeds/momo/sing-box" ]; then
-    cp -rf feeds/momo/sing-box feeds/packages/net/sing-box
-elif [ -d "feeds/kenzo/sing-box" ]; then
-    cp -rf feeds/kenzo/sing-box feeds/packages/net/sing-box
+# 全自动搜索第三方源中最新版的 sing-box 并替换官方版本 (确保路径存在且包含 Makefile)
+NEW_SINGBOX=$(find feeds/ -path "*/sing-box/Makefile" ! -path "feeds/packages/*" | head -n 1 | xargs dirname 2>/dev/null)
+if [ -n "$NEW_SINGBOX" ] && [ -f "$NEW_SINGBOX/Makefile" ]; then
+    rm -rf feeds/packages/net/sing-box
+    cp -rf "$NEW_SINGBOX" feeds/packages/net/sing-box
 fi
 
 
