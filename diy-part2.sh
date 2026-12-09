@@ -40,15 +40,22 @@ if [ -n "$SB_PATH" ]; then
     echo ">>> 已成功替换最新版 sing-box: $SB_PATH"
 fi
 
-if ! find package/ feeds/ -maxdepth 4 -type d -name "3proxy" | grep -q .; then
-    mkdir -p package/network/services/3proxy
-    git clone --depth=1 --filter=blob:none --sparse https://github.com/coolsnowwolf/packages.git /tmp/lean-pkgs
-    (cd /tmp/lean-pkgs && git sparse-checkout set net/3proxy)
-    cp -rf /tmp/lean-pkgs/net/3proxy/* package/network/services/3proxy/
-    sed -i 's/TARGET_CFLAGS/TARGET_CFLAGS += -Wno-error\nTARGET_CFLAGS/g' package/network/services/3proxy/Makefile 2>/dev/null || true
-    rm -rf /tmp/lean-pkgs
-    echo ">>> 已成功拉取并加固真实 3proxy 源码包"
-fi
+# 强制清理所有源中可能存在的残缺/冲突 3proxy（防止干扰判断与优先级覆盖）
+find package/ feeds/ -maxdepth 4 -type d -name "3proxy" -exec rm -rf {} + 2>/dev/null || true
+
+# 无条件从 coolsnowwolf/packages 拉取完整 3proxy 源码
+mkdir -p package/network/services/3proxy
+git clone --depth=1 --filter=blob:none --sparse https://github.com/coolsnowwolf/packages.git /tmp/lean-pkgs
+(cd /tmp/lean-pkgs && git sparse-checkout set net/3proxy)
+cp -rf /tmp/lean-pkgs/net/3proxy/* package/network/services/3proxy/
+rm -rf /tmp/lean-pkgs
+
+# 精准向 Makefile 注入新版 GCC (GCC 14/15) 与 Musl 1.2.5 强力容错参数
+sed -i '/include \$(INCLUDE_DIR)\/package.mk/a TARGET_CFLAGS += -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -fcommon' package/network/services/3proxy/Makefile
+# 防止源码自带的 Makefile.Linux 覆盖掉我们的 CFLAGS
+find package/network/services/3proxy/ -type f -name "Makefile*" -exec sed -i 's/-Wall/-Wall -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -fcommon/g' {} + 2>/dev/null || true
+echo ">>> 已成功强制拉取并完成 GCC 14/15 兼容加固的 3proxy 源码包"
+
 
 # ================= 4. 全量扫描简体中文包并强制写入底层必装列表 =================
 I18N_PKGS="luci-theme-argon luci-app-argon-config luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-tailscale-community-zh-cn"
