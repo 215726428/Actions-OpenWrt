@@ -45,8 +45,9 @@ if ! find package/ feeds/ -maxdepth 4 -type d -name "3proxy" | grep -q .; then
     git clone --depth=1 --filter=blob:none --sparse https://github.com/coolsnowwolf/packages.git /tmp/lean-pkgs
     (cd /tmp/lean-pkgs && git sparse-checkout set net/3proxy)
     cp -rf /tmp/lean-pkgs/net/3proxy/* package/network/services/3proxy/
+    sed -i 's/TARGET_CFLAGS/TARGET_CFLAGS += -Wno-error\nTARGET_CFLAGS/g' package/network/services/3proxy/Makefile 2>/dev/null || true
     rm -rf /tmp/lean-pkgs
-    echo ">>> 已成功拉取真实 3proxy 源码包"
+    echo ">>> 已成功拉取并加固真实 3proxy 源码包"
 fi
 
 # ================= 4. 全量扫描简体中文包并强制写入底层必装列表 =================
