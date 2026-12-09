@@ -6,7 +6,7 @@
 # See /LICENSE for more information.
 #
 # File name: diy-part2.sh
-# Description: OpenWrt 25.12 佛跳墙终极完全体（Argon 全中文 + 旁路由高可用 + VPN 固化版）
+# Description: OpenWrt 25.12 佛跳墙终极完全体（Argon 全中文 + 旁路由高可用 + 全插件固化版）
 #
 
 # ================= 1. 基础网络、主机名与默认主题 =================
@@ -32,7 +32,7 @@ EOF
 
 find feeds/luci/themes/luci-theme-argon -type f -name "footer*" -exec sed -i 's|Powered by|By Luckychen \& Powered by|g' {} + 2>/dev/null || true
 
-# ================= 3. 核心依赖修复与新版 sing-box 替换 =================
+# ================= 3. 核心依赖修复与新版 sing-box / 3proxy 补齐 =================
 rm -rf feeds/packages/net/sing-box
 SB_PATH=$(find package/ feeds/ -maxdepth 4 -type d -name "sing-box" | head -n 1)
 if [ -n "$SB_PATH" ]; then
@@ -40,10 +40,13 @@ if [ -n "$SB_PATH" ]; then
     echo ">>> 已成功替换最新版 sing-box: $SB_PATH"
 fi
 
-SSR_MK=$(find package/ feeds/ -maxdepth 4 -path "*/luci-app-ssr-plus/Makefile" | head -n 1)
-if [ -n "$SSR_MK" ]; then
-    sed -i 's/+3proxy//g' "$SSR_MK"
-    echo ">>> 已剔除 ssr-plus 的 3proxy 依赖"
+if ! find package/ feeds/ -maxdepth 4 -type d -name "3proxy" | grep -q .; then
+    mkdir -p package/network/services/3proxy
+    git clone --depth=1 --filter=blob:none --sparse https://github.com/coolsnowwolf/packages.git /tmp/lean-pkgs
+    (cd /tmp/lean-pkgs && git sparse-checkout set net/3proxy)
+    cp -rf /tmp/lean-pkgs/net/3proxy/* package/network/services/3proxy/
+    rm -rf /tmp/lean-pkgs
+    echo ">>> 已成功拉取真实 3proxy 源码包"
 fi
 
 # ================= 4. 全量扫描简体中文包并强制写入底层必装列表 =================
