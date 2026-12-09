@@ -109,7 +109,7 @@ grep -q "net.ipv4.ip_forward=1" /etc/sysctl.conf || echo "net.ipv4.ip_forward=1"
 
 # 5.7 首次开机自动禁用非主力科学插件与 ZeroTier 自启（避免端口冲突与内存占用）
 uci set zerotier.global.enabled='0'
-
+uci set tailscale.settings.enabled='0'
 uci commit luci
 uci commit system
 uci commit ttyd
@@ -117,7 +117,8 @@ uci commit network
 uci commit dhcp
 uci commit firewall
 uci commit zerotier
-
+uci commit tailscale
+/etc/init.d/tailscale disable 2>/dev/null || true
 /etc/init.d/ttyd enable 2>/dev/null || true
 /etc/init.d/zerotier disable 2>/dev/null || true
 for svc in passwall passwall2 openclash shadowsocksr momo nikki; do
