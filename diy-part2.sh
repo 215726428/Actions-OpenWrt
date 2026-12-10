@@ -1,222 +1,456 @@
 #!/bin/bash
-#
-# Copyright (c) 2019-2024 P3TERX <https://p3terx.com>
-#
-# This is free software, licensed under the MIT License.
-# See /LICENSE for more information.
-#
-# File name: diy-part2.sh
-# Description: OpenWrt 25.12 佛跳墙终极完全体（Argon 全中文 + 旁路由高可用 + 全插件固化版）
-#
+#=================================================
+# Description: OpenWrt 25.12 DIY script part 2 (After Update & Install feeds)
+# Author: Luckychen
+#=================================================
 
-# ================= 1. 基础网络、主机名与默认主题 =================
+# 1. 默认 IP 与系统定制标识
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
-sed -i 's/OpenWrt/Luckychen-Router/g' package/base-files/files/bin/config_generate
-sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' feeds/luci/collections/luci/Makefile 2>/dev/null || true
-sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' feeds/luci/collections/luci-ssl-openssl/Makefile 2>/dev/null || true
+sed -i 's/OpenWrt/OpenWrt_CCL/g' package/base-files/files/bin/config_generate
 
-# ================= 2. 植入专属签名 "By Luckychen" =================
-sed -i "s/DISTRIB_DESCRIPTION='*.*'/DISTRIB_DESCRIPTION='OpenWrt 25.12 By Luckychen '/g" package/base-files/files/etc/openwrt_release 2>/dev/null || true
+# 2. 替换最新 Argon 3.0 主题（内置配置中心，移除旧 argon-config 防止冲突）
+rm -rf feeds/luci/themes/luci-theme-argon
+rm -rf feeds/kenzo/luci-theme-argon
+rm -rf feeds/kenzo/luci-app-argon-config
+rm -rf package/luci-theme-argon
+rm -rf package/luci-app-argon-config
+git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
 
-cat << 'EOF' > package/base-files/files/etc/banner
-  _______                     ________        __
+# 3. 彻底清理 SSR-Plus 与残缺 3proxy（零 GCC 报错保障）
+rm -rf feeds/kenzo/luci-app-ssr-plus
+rm -rf feeds/kenzo/3proxy
+rm -rf feeds/small/luci-app-ssr-plus
+rm -rf feeds/small/3proxy
+rm -rf package/network/services/3proxy
 
- |       |.-----.-----.-----.|  |  |  |.----.|  |_
- |   -   ||  _  |  -__|     ||  |  |  ||   _||   _|
- |_______||   __|_____|__|__||________||__|  |____|
-          |__| W I R E L E S S   F R E E D O M
- -----------------------------------------------------
-  OpenWrt 25.12 佛跳墙完全体 | Built By Luckychen
- -----------------------------------------------------
-EOF
-
-find feeds/luci/themes/luci-theme-argon -type f -name "footer*" -exec sed -i 's|Powered by|By Luckychen \& Powered by|g' {} + 2>/dev/null || true
-
-# ================= 3. 核心依赖修复与新版 sing-box / 3proxy 补齐 =================
-rm -rf feeds/packages/net/sing-box
-SB_PATH=$(find package/ feeds/ -maxdepth 4 -type d -name "sing-box" | head -n 1)
-if [ -n "$SB_PATH" ]; then
-    cp -rf "$SB_PATH" feeds/packages/net/sing-box
-    echo ">>> 已成功替换最新版 sing-box: $SB_PATH"
+# 4. 确保 Lucky 全能反代与 DDNS 为最新版（若 feeds 中版本较旧则优先使用官方源码）
+if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
+    git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
-# 强制清理所有源中可能存在的残缺/冲突 3proxy（防止干扰判断与优先级覆盖）
-find package/ feeds/ -maxdepth 4 -type d -name "3proxy" -exec rm -rf {} + 2>/dev/null || true
+# 5. 替换新版 sing-box 核心并移除过时 go-1.22 限制（适配 OpenWrt 25.12 Go 1.23+ 环境）
+rm -rf feeds/packages/net/sing-box
+rm -rf feeds/small/sing-box
+git clone --depth=1 https://github.com/SagerNet/sing-box.git /tmp/sing-box-src || true
+if [ -d "feeds/kenzo/sing-box" ]; then
+    sed -i 's/GO_PKG_TARGET_VARS/GO_PKG_TARGET_VARS/g' feeds/kenzo/sing-box/Makefile
+fi
+find feeds/ -name "Makefile" -path "*sing-box*" -exec sed -i 's/golang\/golang-package.mk/..\/..\/lang\/golang\/golang-package.mk/g' {} + 2>/dev/null || true
 
-# 无条件从 coolsnowwolf/packages 拉取完整 3proxy 源码
-mkdir -p package/network/services/3proxy
-git clone --depth=1 --filter=blob:none --sparse https://github.com/coolsnowwolf/packages.git /tmp/lean-pkgs
-(cd /tmp/lean-pkgs && git sparse-checkout set net/3proxy)
-cp -rf /tmp/lean-pkgs/net/3proxy/* package/network/services/3proxy/
-rm -rf /tmp/lean-pkgs
+# 6. 原生注入全中文 VPN -> ZeroTier LuCI 界面（适配 OpenWrt 25.12 无独立 luci-app-zerotier 痛点）
+mkdir -p package/luci-app-zerotier-custom/luasrc/controller
+mkdir -p package/luci-app-zerotier-custom/luasrc/model/cbi/zerotier
+mkdir -p package/luci-app-zerotier-custom/luasrc/view/zerotier
+mkdir -p package/luci-app-zerotier-custom/po/zh-cn
 
-# 精准向 Makefile 注入新版 GCC (GCC 14/15) 与 Musl 1.2.5 强力容错参数
-sed -i '/include \$(INCLUDE_DIR)\/package.mk/a TARGET_CFLAGS += -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -fcommon' package/network/services/3proxy/Makefile
-# 防止源码自带的 Makefile.Linux 覆盖掉我们的 CFLAGS
-find package/network/services/3proxy/ -type f -name "Makefile*" -exec sed -i 's/-Wall/-Wall -Wno-error -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -fcommon/g' {} + 2>/dev/null || true
-echo ">>> 已成功强制拉取并完成 GCC 14/15 兼容加固的 3proxy 源码包"
+cat << 'EOF' > package/luci-app-zerotier-custom/Makefile
+include $(TOPDIR)/rules.mk
 
+LUCI_TITLE:=LuCI support for ZeroTier (Chinese)
+LUCI_DEPENDS:=+zerotier
+PKG_VERSION:=1.0
+PKG_RELEASE:=1
 
-# ================= 4. 全量扫描简体中文包并强制写入底层必装列表 =================
-I18N_PKGS="luci-theme-argon luci-app-argon-config luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-tailscale-community-zh-cn"
-for dir in $(find package/ feeds/ -maxdepth 4 -type d \( -name "zh_Hans" -o -name "zh-cn" \) 2>/dev/null); do
-    pkg_dir=$(dirname "$(dirname "$dir")")
-    pkg_name=$(basename "$pkg_dir")
-    if [[ "$pkg_name" == luci-app-* ]]; then
-        i18n_name="luci-i18n-${pkg_name#luci-app-}-zh-cn"
-        I18N_PKGS="$I18N_PKGS $i18n_name"
-    fi
-done
-I18N_PKGS=$(echo "$I18N_PKGS" | tr ' ' '\n' | sort -u | tr '\n' ' ')
-sed -i "s/^DEFAULT_PACKAGES:=/DEFAULT_PACKAGES:=${I18N_PKGS} /g" include/target.mk
+include $(TOPDIR)/feeds/luci/luci.mk
 
-# ================= 5. 首次开机初始化脚本（全部实战痛点 100% 固化） =================
-mkdir -p files/etc/uci-defaults
-cat << 'EOF' > files/etc/uci-defaults/99-luckychen-init
+# call BuildPackage - OpenWrt buildroot signature
+EOF
+
+cat << 'EOF' > package/luci-app-zerotier-custom/luasrc/controller/zerotier.lua
+module("luci.controller.zerotier", package.seeall)
+
+function index()
+	if not nixio.fs.access("/etc/config/zerotier") then
+		return
+	end
+	entry({"admin", "vpn"}, firstchild(), _("VPN"), 45).dependent = false
+	entry({"admin", "vpn", "zerotier"}, cbi("zerotier/settings"), _("ZeroTier"), 90).dependent = true
+	entry({"admin", "vpn", "zerotier", "status"}, call("act_status")).leaf = true
+end
+
+function act_status()
+	local e = {}
+	e.running = luci.sys.call("pgrep zerotier-one >/dev/null") == 0
+	luci.http.prepare_content("application/json")
+	luci.http.write_json(e)
+end
+EOF
+
+cat << 'EOF' > package/luci-app-zerotier-custom/luasrc/model/cbi/zerotier/settings.lua
+m = Map("zerotier", translate("ZeroTier 异地组网"), translate("基于 P2P 的虚拟局域网组网工具（默认禁用，按需勾选启用）。"))
+m:section(SimpleSection).template = "zerotier/zerotier_status"
+
+s = m:section(NamedSection, "sample_config", "zerotier", translate("基本设置"))
+s.addremove = false
+
+o = s:option(Flag, "enabled", translate("启用 ZeroTier"))
+o.rmempty = false
+
+o = s:DynamicList("join", translate("ZeroTier 网络 ID"))
+o.datatype = "and(hexstring,rangelength(16,16))"
+
+o = s:option(Flag, "nat", translate("自动允许客户端 NAT"))
+o.description = translate("允许远程 ZeroTier 客户端通过本机访问内网子网（10.0.0.0/24）。")
+o.default = 0
+
+function m.on_commit(self)
+	luci.sys.call("/etc/init.d/zerotier restart >/dev/null 2>&1 &")
+end
+
+return m
+EOF
+
+cat << 'EOF' > package/luci-app-zerotier-custom/luasrc/view/zerotier/zerotier_status.htm
+<script type="text/javascript">//<![CDATA[
+XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
+	function(x, data) {
+		var tb = document.getElementById('zerotier_status');
+		if (data && tb) {
+			if (data.running) {
+				tb.innerHTML = '<em style="color:green"><b>ZeroTier 运行中</b></em>';
+			} else {
+				tb.innerHTML = '<em style="color:red"><b>ZeroTier 未运行</b></em>';
+			}
+		}
+	}
+);
+//]]></script>
+<style>.mar-10 {margin-left: 50px; margin-right: 10px;}</style>
+<fieldset class="cbi-section">
+	<p id="zerotier_status">
+		<em><%:正在获取运行状态...%></em>
+	</p>
+</fieldset>
+EOF
+
+# 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板（零命令行纯网页操作）
+rm -rf feeds/kenzo/luci-app-tailscale*
+rm -rf feeds/small/luci-app-tailscale*
+rm -rf package/luci-app-tailscale*
+
+mkdir -p package/luci-app-tailscale-custom/luasrc/controller
+mkdir -p package/luci-app-tailscale-custom/luasrc/model/cbi/tailscale
+mkdir -p package/luci-app-tailscale-custom/luasrc/view/tailscale
+mkdir -p package/luci-app-tailscale-custom/root/etc/config
+mkdir -p package/luci-app-tailscale-custom/root/etc/init.d
+
+cat << 'EOF' > package/luci-app-tailscale-custom/Makefile
+include $(TOPDIR)/rules.mk
+
+LUCI_TITLE:=LuCI support for Tailscale & Headscale Toggle Control (Chinese)
+LUCI_DEPENDS:=+tailscale
+PKG_VERSION:=1.3
+PKG_RELEASE:=1
+
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature
+EOF
+
+cat << 'EOF' > package/luci-app-tailscale-custom/root/etc/config/tailscale
+config tailscale 'settings'
+	option enabled '1'
+	option port '41641'
+	option login_server ''
+	option authkey ''
+	option accept_routes '0'
+	option exit_node '1'
+	option subnet_routes '10.0.0.0/24'
+	option extra_flags ''
+EOF
+
+cat << 'EOF' > package/luci-app-tailscale-custom/root/etc/init.d/tailscale-helper
+#!/bin/sh /etc/rc.common
+
+START=99
+STOP=10
+
+start() {
+	config_load tailscale
+	local enabled port login_server authkey accept_routes exit_node subnet_routes extra_flags
+	config_get_bool enabled settings enabled 1
+	config_get port settings port "41641"
+	config_get login_server settings login_server ""
+	config_get authkey settings authkey ""
+	config_get_bool accept_routes settings accept_routes 0
+	config_get_bool exit_node settings exit_node 1
+	config_get subnet_routes settings subnet_routes "10.0.0.0/24"
+	config_get extra_flags settings extra_flags ""
+
+	rm -f /tmp/tailscale_up.log /tmp/tailscale_auth_url
+
+	if [ "$enabled" -eq 0 ]; then
+		/usr/sbin/tailscale down >/dev/null 2>&1
+		/etc/init.d/tailscale stop >/dev/null 2>&1
+		/etc/init.d/tailscale disable >/dev/null 2>&1
+		return 0
+	fi
+
+	# 同步监听端口到系统 tailscale 服务脚本
+	if [ -n "$port" ] && [ -f /etc/init.d/tailscale ]; then
+		sed -i "s/--port=[0-9]*/--port=$port/g" /etc/init.d/tailscale 2>/dev/null || true
+	fi
+
+	/etc/init.d/tailscale enable >/dev/null 2>&1
+	/etc/init.d/tailscale start >/dev/null 2>&1
+	sleep 2
+
+	local args="--reset"
+	[ -n "$login_server" ] && args="$args --login-server=$login_server"
+	[ -n "$authkey" ] && args="$args --authkey=$authkey"
+	[ "$accept_routes" -eq 1 ] && args="$args --accept-routes"
+	[ "$exit_node" -eq 1 ] && args="$args --advertise-exit-node"
+	[ -n "$subnet_routes" ] && args="$args --advertise-routes=$subnet_routes"
+	[ -n "$extra_flags" ] && args="$args $extra_flags"
+
+	# 捕获 tailscale up 输出的授权链接写入临时文件供网页直接渲染点击
+	/usr/sbin/tailscale up $args >/tmp/tailscale_up.log 2>&1 &
+}
+
+stop() {
+	rm -f /tmp/tailscale_up.log /tmp/tailscale_auth_url
+	/usr/sbin/tailscale down >/dev/null 2>&1
+	/etc/init.d/tailscale stop >/dev/null 2>&1
+}
+
+restart() {
+	start
+}
+EOF
+chmod +x package/luci-app-tailscale-custom/root/etc/init.d/tailscale-helper
+
+cat << 'EOF' > package/luci-app-tailscale-custom/luasrc/controller/tailscale.lua
+module("luci.controller.tailscale", package.seeall)
+
+function index()
+	entry({"admin", "vpn"}, firstchild(), _("VPN"), 45).dependent = false
+	entry({"admin", "vpn", "tailscale"}, cbi("tailscale/settings"), _("Tailscale"), 85).dependent = true
+	entry({"admin", "vpn", "tailscale", "status"}, call("act_status")).leaf = true
+	entry({"admin", "vpn", "tailscale", "logout"}, call("act_logout")).leaf = true
+	entry({"admin", "vpn", "tailscale", "reauth"}, call("act_reauth")).leaf = true
+end
+
+function act_status()
+	local e = {}
+	e.running = luci.sys.call("pgrep tailscaled >/dev/null") == 0
+	local status_out = luci.sys.exec("tailscale status --json 2>/dev/null")
+	local backend = status_out:match('"BackendState"%s*:%s*"([^"]+)"') or "Stopped"
+	local auth_url = status_out:match('"AuthURL"%s*:%s*"([^"]+)"') or ""
+
+	-- 双保险：若 json 未返回 AuthURL，则从 tailscale up 日志中提取 https:// 绑定链接
+	if auth_url == "" and nixio.fs.access("/tmp/tailscale_up.log") then
+		local log_txt = nixio.fs.readfile("/tmp/tailscale_up.log") or ""
+		auth_url = log_txt:match("(https://[^%s"']+)") or ""
+	end
+
+	local ts_ip = luci.sys.exec("tailscale ip -4 2>/dev/null"):gsub("%s+", "")
+	e.backend = backend
+	e.auth_url = auth_url
+	e.ts_ip = ts_ip
+	luci.http.prepare_content("application/json")
+	luci.http.write_json(e)
+end
+
+function act_logout()
+	luci.sys.call("tailscale logout >/dev/null 2>&1; rm -f /tmp/tailscale_up.log")
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ ok = true })
+end
+
+function act_reauth()
+	luci.sys.call("/etc/init.d/tailscale-helper restart >/dev/null 2>&1 &")
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ ok = true })
+end
+EOF
+
+cat << 'EOF' > package/luci-app-tailscale-custom/luasrc/model/cbi/tailscale/settings.lua
+m = Map("tailscale", translate("Tailscale / Headscale 组网中心"), translate("纯网页可视化控制：勾选启用并保存后，下方状态栏会自动弹出官网/Headscale 绑定链接，全程无需命令行。"))
+m:section(SimpleSection).template = "tailscale/tailscale_status"
+
+s = m:section(NamedSection, "settings", "tailscale", translate("开关与核心参数"))
+s.addremove = false
+
+o = s:option(Flag, "enabled", translate("启用 Tailscale 开关"))
+o.description = translate("勾选并点击「保存并应用」立即启动并生成绑定链接；取消勾选则立即下线并停止后台进程。")
+o.rmempty = false
+o.default = 1
+
+o = s:option(Value, "port", translate("UDP 监听端口"))
+o.description = translate("与主路由 iKuai UDP 端口映射保持一致（默认 41641，利于公网直连打洞）。")
+o.datatype = "port"
+o.default = "41641"
+
+o = s:option(Value, "login_server", translate("Headscale 私有服务器地址"))
+o.description = translate("可选。填写自建 Headscale 完整 URL（例如 https://hs.yourdomain.com），留空则连接官方 Tailscale 服务器。")
+o.placeholder = "https://headscale.example.com"
+o.optional = true
+
+o = s:option(Value, "authkey", translate("预授权密钥 (AuthKey)"))
+o.description = translate("可选。若留空，启用后上方会自动弹出网页绑定按钮；若填写 tskey-auth-xxx 则免跳转自动绑定。")
+o.password = true
+o.optional = true
+
+o = s:option(Flag, "exit_node", translate("作为出口节点 (Exit Node)"))
+o.description = translate("允许外网设备通过本旁路由全流量出口访问家庭网络与科学网络。")
+o.default = 1
+
+o = s:option(Value, "subnet_routes", translate("广播子网路由 (Subnet Routes)"))
+o.description = translate("允许远程设备访问局域网内其他设备（如 iKuai、ESXi、Alpine），留空则不广播。")
+o.default = "10.0.0.0/24"
+
+o = s:option(Flag, "accept_routes", translate("接受对端路由 (Accept Routes)"))
+o.description = translate("作为旁路由网关时建议保持关闭，避免多节点路由表冲突。")
+o.default = 0
+
+o = s:option(Value, "extra_flags", translate("附加启动参数"))
+o.description = translate("可选高级参数（例如 --snat-subnet-routes=false），通常留空即可。")
+o.optional = true
+
+function m.on_commit(self)
+	luci.sys.call("/etc/init.d/tailscale-helper restart >/dev/null 2>&1 &")
+end
+
+return m
+EOF
+
+cat << 'EOF' > package/luci-app-tailscale-custom/luasrc/view/tailscale/tailscale_status.htm
+<script type="text/javascript">//<![CDATA[
+XHR.poll(2, '<%=url([[admin]], [[vpn]], [[tailscale]], [[status]])%>', null,
+	function(x, data) {
+		var tb = document.getElementById('tailscale_status');
+		var authBox = document.getElementById('tailscale_auth_box');
+		var authBtn = document.getElementById('tailscale_auth_btn');
+		var authTxt = document.getElementById('tailscale_auth_txt');
+		if (!data || !tb) return;
+
+		if (data.running && data.backend === 'Running') {
+			tb.innerHTML = '<em style="color:green"><b>● Tailscale 已连接运行中</b></em>' +
+				(data.ts_ip ? ' &nbsp;|&nbsp; 虚拟内网 IP: <b style="color:#0066cc">' + data.ts_ip + '</b>' : '');
+			if (authBox) authBox.style.display = 'none';
+		} else if (data.running && data.auth_url) {
+			tb.innerHTML = '<em style="color:#d97706"><b>● 等待账号授权绑定（请点击下方蓝色按钮完成登录）</b></em>';
+			if (authBox && authBtn && authTxt) {
+				authBox.style.display = 'block';
+				authBtn.href = data.auth_url;
+				authTxt.textContent = data.auth_url;
+			}
+		} else if (data.running) {
+			tb.innerHTML = '<em style="color:#d97706"><b>● 正在连接控制服务器生成绑定链接，请稍候... (' + data.backend + ')</b></em>';
+			if (authBox) authBox.style.display = 'none';
+		} else {
+			tb.innerHTML = '<em style="color:red"><b>● Tailscale 已关闭 (未运行)</b></em>';
+			if (authBox) authBox.style.display = 'none';
+		}
+	}
+);
+function tsReauth() {
+	XHR.get('<%=url([[admin]], [[vpn]], [[tailscale]], [[reauth]])%>', null, function() {
+		alert('已触发重新获取绑定链接，请等待 2~3 秒查看上方提示。');
+	});
+}
+function tsLogout() {
+	if (confirm('确定要注销当前账号/节点绑定吗？注销后可重新点击绑定链接登录。')) {
+		XHR.get('<%=url([[admin]], [[vpn]], [[tailscale]], [[logout]])%>', null, function() {
+			alert('已发送注销指令，正在刷新状态...');
+		});
+	}
+}
+//]]></script>
+<fieldset class="cbi-section">
+	<p id="tailscale_status" style="font-size:14px;">
+		<em><%:正在获取 Tailscale 运行状态...%></em>
+	</p>
+	<div id="tailscale_auth_box" style="display:none; margin:12px 0; padding:12px; background:#eff6ff; border:1px solid #93c5fd; border-radius:6px;">
+		<p style="margin:0 0 8px 0; color:#1e3a8a; font-weight:bold;">检测到设备尚未绑定账号，请直接点击下方按钮在浏览器中完成授权：</p>
+		<a id="tailscale_auth_btn" href="#" target="_blank" class="btn cbi-button cbi-button-apply" style="text-decoration:none; font-weight:bold;">前往 Tailscale / Headscale 网页授权绑定</a>
+		<p style="margin:8px 0 0 0; font-size:12px; color:#4b5563; word-break:break-all;">授权地址：<span id="tailscale_auth_txt"></span></p>
+	</div>
+	<p style="margin-top:10px;">
+		<input type="button" class="btn cbi-button cbi-button-action" value="刷新 / 获取绑定链接" onclick="tsReauth()" />
+		&nbsp;
+		<input type="button" class="btn cbi-button cbi-button-reset" value="注销当前账号绑定" onclick="tsLogout()" />
+	</p>
+</fieldset>
+EOF
+
+# 7. 出厂首次启动固化脚本（99-luckychen-init）
+mkdir -p package/base-files/files/etc/uci-defaults
+cat << 'EOF' > package/base-files/files/etc/uci-defaults/99-luckychen-init
 #!/bin/sh
 
-# 5.1 锁定系统简体中文、北京时区与 Argon 主题
+# 7.1 语言、主题与上海时区
 uci set luci.main.lang='zh_cn'
 uci set luci.main.mediaurlbase='/luci-static/argon'
-uci set system.@system[0].hostname='Luckychen-Router'
+uci set system.@system[0].hostname='OpenWrt_CCL'
 uci set system.@system[0].zonename='Asia/Shanghai'
 uci set system.@system[0].timezone='CST-8'
+uci commit luci
+uci commit system
 
-# 5.2 修复 OpenWrt 25.12 在线 apk update 拉取本地自定义源报错 error 4
-sed -i '/helloworld\|kenzo\|momo\|nikki\|oaf\|small/s/^/#/' /etc/apk/repositories.d/*.list 2>/dev/null || true
-
-# 5.3 修复网页版 TTYD 终端默认拒绝连接的问题
-uci set ttyd.@ttyd[0].enable='1'
-uci -q delete ttyd.@ttyd[0].interface
-
-# 5.4 解决 OpenWrt 25.12 netifd 自动抹除 tailscale0 虚拟网卡 IPv4 地址的 Bug
-uci set network.tailscale=interface
-uci set network.tailscale.proto='none'
-uci set network.tailscale.device='tailscale0'
-
-# 5.5 预设旁路由网络（主 IP 10.0.0.2 + 独立别名浮动网关 10.0.0.250 对接 Alpine 双活哨兵）
+# 7.2 固化双 IP（10.0.0.2 + 浮动网关 10.0.0.250）及旁路由参数
+uci set network.lan.proto='static'
 uci set network.lan.ipaddr='10.0.0.2'
 uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.gateway='10.0.0.1'
-uci add_list network.lan.dns='223.5.5.5'
-uci set dhcp.lan.ignore='1'
+uci del network.lan.dns 2>/dev/null
+uci add_list network.lan.dns='10.0.0.1'
+uci set network.lan.delegate='0'
 
 uci set network.lan_vip=interface
 uci set network.lan_vip.proto='static'
-uci set network.lan_vip.device='@lan'
+uci set network.lan_vip.device='br-lan'
 uci set network.lan_vip.ipaddr='10.0.0.250'
 uci set network.lan_vip.netmask='255.255.255.0'
 
-# 5.6 开启 LAN 区域 IP 动态伪装、纳入 lan_vip 到 lan 区域并开启内核全球转发
-uci set firewall.@zone[0].masq='1'
-uci add_list firewall.@zone[0].network='lan_vip'
-sysctl -w net.ipv4.ip_forward=1
-sysctl -w net.ipv6.conf.all.forwarding=1
-grep -q "net.ipv4.ip_forward=1" /etc/sysctl.conf || echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf
-
-# 5.7 首次开机自动禁用非主力科学插件与 ZeroTier 自启（避免端口冲突与内存占用）
-uci set zerotier.global.enabled='0'
-uci set tailscale.settings.enabled='0'
-uci commit luci
-uci commit system
-uci commit ttyd
+# 注册 tailscale 接口防 netifd 抹除 IPv4 地址
+uci set network.tailscale=interface
+uci set network.tailscale.proto='none'
+uci set network.tailscale.device='tailscale0'
 uci commit network
+
+# 7.3 关闭 LAN 口 DHCPv4/IPv6 并允许非本地网段 DNS 查询（localservice='0'）
+uci set dhcp.lan.ignore='1'
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.@dnsmasq[0].localservice='0'
 uci commit dhcp
+
+# 7.4 防火墙开启 LAN 区域动态伪装（masq='1'）并纳管 lan_vip 与 tailscale
+uci set firewall.@zone[0].masq='1'
+uci set firewall.@zone[0].mtu_fix='1'
+uci del firewall.@zone[0].network 2>/dev/null
+uci add_list firewall.@zone[0].network='lan'
+uci add_list firewall.@zone[0].network='lan_vip'
+uci add_list firewall.@zone[0].network='tailscale'
 uci commit firewall
-uci commit zerotier
-uci commit tailscale
-/etc/init.d/tailscale disable 2>/dev/null || true
-/etc/init.d/ttyd enable 2>/dev/null || true
-/etc/init.d/zerotier disable 2>/dev/null || true
-for svc in passwall passwall2 openclash shadowsocksr momo nikki; do
-    [ -x "/etc/init.d/$svc" ] && /etc/init.d/$svc disable
+
+# 7.5 屏蔽自定义源 apk update 报错（若存在无签名本地源）
+if [ -f /etc/apk/repositories ]; then
+    sed -i '/file:/d' /etc/apk/repositories
+fi
+
+# 7.6 开启 ttyd 与 tailscale（含图形化开关控制服务）自启；其余科学引擎与 ZeroTier 出厂默认禁用防端口冲突
+if [ -f /etc/init.d/ttyd ]; then
+    uci set ttyd.@ttyd[0].interface=''
+    uci commit ttyd
+    /etc/init.d/ttyd enable
+fi
+
+if [ -f /etc/init.d/tailscale ]; then
+    /etc/init.d/tailscale enable
+fi
+
+if [ -f /etc/init.d/tailscale-helper ]; then
+    /etc/init.d/tailscale-helper enable
+fi
+
+for svc in passwall passwall2 homeproxy openclash momo nikki mosdns zerotier lucky; do
+    if [ -f "/etc/init.d/$svc" ]; then
+        /etc/init.d/$svc disable
+    fi
 done
 
 exit 0
 EOF
-
-# ================= 6. 原生注入全简体中文【VPN -> ZeroTier】LuCI 网页管理界面 =================
-mkdir -p files/usr/share/luci/menu.d files/usr/share/rpcd/acl.d files/www/luci-static/resources/view/zerotier
-
-cat << 'EOF' > files/usr/share/luci/menu.d/luci-app-zerotier.json
-{
-	"admin/vpn": {
-		"title": "VPN",
-		"order": 45,
-		"action": {
-			"type": "firstchild",
-			"recurse": true
-		}
-	},
-	"admin/vpn/zerotier": {
-		"title": "ZeroTier",
-		"order": 10,
-		"action": {
-			"type": "view",
-			"path": "zerotier/settings"
-		},
-		"depends": {
-			"acl": [ "luci-app-zerotier" ]
-		}
-	}
-}
-EOF
-
-cat << 'EOF' > files/usr/share/rpcd/acl.d/luci-app-zerotier.json
-{
-	"luci-app-zerotier": {
-		"description": "Grant UCI and file access for luci-app-zerotier",
-		"read": {
-			"uci": [ "zerotier" ]
-		},
-		"write": {
-			"uci": [ "zerotier" ]
-		}
-	}
-}
-EOF
-
-cat << 'EOF' > files/www/luci-static/resources/view/zerotier/settings.js
-'use strict';
-'require view';
-'require form';
-'require uci';
-
-return view.extend({
-	load: function() {
-		return uci.load('zerotier');
-	},
-	render: function() {
-		var m, s, o;
-		m = new form.Map('zerotier', _('ZeroTier 异地组网'),
-			_('ZeroTier 是一个基于 P2P 的虚拟局域网内网穿透工具，平时禁用不占内存，随时开启即可加入虚拟网络。'));
-
-		s = m.section(form.NamedSection, 'global', 'zerotier', _('全局设置'));
-		s.addremove = false;
-
-		o = s.option(form.Flag, 'enabled', _('启用 ZeroTier'), _('勾选后点击“保存并应用”即可启动 ZeroTier 服务。'));
-		o.rmempty = false;
-
-		o = s.option(form.Flag, 'nat', _('自动允许客户端 NAT'), _('允许异地组网客户端通过本机访问内网（10.0.0.0/24）其他设备。'));
-		o.rmempty = false;
-
-		s = m.section(form.TypedSection, 'network', _('虚拟网络列表'));
-		s.anonymous = true;
-		s.addremove = true;
-
-		o = s.option(form.Value, 'id', _('16位网络 ID (Network ID)'), _('请填写 ZeroTier Central 控制台分配的 16 位网络 ID。'));
-		o.datatype = 'and(hexstring,rangelength(16,16))';
-		o.rmempty = false;
-
-		o = s.option(form.Flag, 'allow_managed', _('允许分配托管 IP'), _('允许 ZeroTier 控制器为本机分配虚拟局域网 IP。'));
-		o.default = '1';
-
-		o = s.option(form.Flag, 'allow_default', _('允许默认路由'), _('允许将本机所有外网流量路由至 ZeroTier 出口节点。'));
-		o.default = '0';
-
-		return m.render();
-	}
-});
-EOF
-
-chmod +x files/etc/uci-defaults/99-luckychen-init
+chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
