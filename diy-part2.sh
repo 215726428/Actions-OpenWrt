@@ -28,7 +28,7 @@ if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
-# 5. 替换新版 sing-box（采用 ImmortalWrt 官方源适配 Go 1.27，剔除 libcronet 依赖）
+# 5. 替换新版 sing-box（采用 ImmortalWrt 官方源适配 Go 1.27，剔除 libcronet 依赖并解除 homeproxy 版本锁）
 find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
 git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
 cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
@@ -240,7 +240,7 @@ function act_status()
 	-- 双保险：若 json 未返回 AuthURL，则从 tailscale up 日志中提取 https:// 绑定链接
 	if auth_url == "" and nixio.fs.access("/tmp/tailscale_up.log") then
 		local log_txt = nixio.fs.readfile("/tmp/tailscale_up.log") or ""
-		auth_url = log_txt:match("(https://[^%s\"']+)") or ""
+		auth_url = log_txt:match("(https://[^%s"']+)") or ""
 	end
 
 	local ts_ip = luci.sys.exec("tailscale ip -4 2>/dev/null"):gsub("%s+", "")
@@ -454,6 +454,3 @@ done
 exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
-
-
-
