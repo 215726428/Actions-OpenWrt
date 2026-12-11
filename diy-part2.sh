@@ -28,12 +28,14 @@ if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
+# 5. 替换新版 sing-box（采用 ImmortalWrt 官方源适配 Go 1.27，剔除 libcronet 依赖）
 find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
-git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
+git clone --depth=1 https://github.com /tmp/imm-pkg
 cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
 sed -i 's/+libcronet//g; s/with_cronet//g' feeds/packages/net/sing-box/Makefile
 find feeds/ package/ -path "*/luci-app-homeproxy/Makefile" -exec sed -i 's/sing-box>=[^ )]*/sing-box/g' {} +
 ./scripts/feeds update -i && ./scripts/feeds install -a -f
+
 
 
 # 6. 原生注入全中文 VPN -> ZeroTier LuCI 界面（适配 OpenWrt 25.12 无独立 luci-app-zerotier 痛点）
@@ -454,28 +456,5 @@ exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
 
-# ==============================================================================
-# 修复 OpenWrt 25.12 官方 sing-box (full variant) 缺少 libcronet / Go 1.27 报错
-# ==============================================================================
-# 1. 删除官方有依赖缺陷的 sing-box 目录
-rm -rf feeds/packages/net/sing-box
 
-# 2. 优先从已拉取的 small 或 kenzo 源复制适配好的 sing-box；若无则从 kenzo 仓库直拉最新 sing-box
-if [ -d "feeds/small/sing-box" ]; then
-    cp -rf feeds/small/sing-box feeds/packages/net/sing-box
-elif [ -d "feeds/kenzo/sing-box" ]; then
-    cp -rf feeds/kenzo/sing-box feeds/packages/net/sing-box
-else
-    git clone --depth=1 https://github.com /tmp/small-pkg
-    cp -rf /tmp/small-pkg/sing-box feeds/packages/net/sing-box
-    rm -rf /tmp/small-pkg
-fi
-
-# 3. 彻底剔除 Makefile 中残留的 libcronet 依赖（防止触发缺失依赖警告或编译中止）
-sed -i 's/+libcronet//g' feeds/packages/net/sing-box/Makefile
-sed -i 's/with_utls//g' feeds/packages/net/sing-box/Makefile 2>/dev/null || true
-
-# 4. 重新刷新 feeds 索引并强制安装替换后的 sing-box
-./scripts/feeds update -i
-./scripts/feeds install -f -p packages sing-box
 
