@@ -28,23 +28,13 @@ if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
-# 5. 修复新版 sing-box 找不到包及版本冲突（适配 OpenWrt 25.12 apk 打包）
-# 彻底清除所有 feeds/package 中的重复或空缺 sing-box 目录
 find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
+git clone --depth=1 https://github.com /tmp/imm-pkg
+cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
+sed -i 's/+libcronet//g; s/with_cronet//g' feeds/packages/net/sing-box/Makefile
+find feeds/ package/ -path "*/luci-app-homeproxy/Makefile" -exec sed -i 's/sing-box>=[^ )]*/sing-box/g' {} +
+./scripts/feeds update -i && ./scripts/feeds install -a -f
 
-# 从 ImmortalWrt 官方 packages 源提取完整最新版 sing-box 编译目录
-git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/immortalwrt-packages || true
-if [ -d "/tmp/immortalwrt-packages/net/sing-box" ]; then
-    cp -rf /tmp/immortalwrt-packages/net/sing-box feeds/packages/net/sing-box
-fi
-rm -rf /tmp/immortalwrt-packages
-
-# 解除 luci-app-homeproxy 对特定 alpha 版本号的硬编码锁定，防止 apk add 依赖校验失败
-find feeds/ package/ -path "*/luci-app-homeproxy/Makefile" -exec sed -i 's/sing-box>=[^ )]*/sing-box/g' {} + 2>/dev/null || true
-
-# 重新注册并强制索引 sing-box，确保生成 package/feeds/packages/sing-box 软链接
-./scripts/feeds update -i
-./scripts/feeds install -a -f
 
 # 6. 原生注入全中文 VPN -> ZeroTier LuCI 界面（适配 OpenWrt 25.12 无独立 luci-app-zerotier 痛点）
 mkdir -p package/luci-app-zerotier-custom/luasrc/controller
