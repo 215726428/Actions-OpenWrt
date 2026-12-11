@@ -453,3 +453,29 @@ done
 exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
+
+# ==============================================================================
+# 修复 OpenWrt 25.12 官方 sing-box (full variant) 缺少 libcronet / Go 1.27 报错
+# ==============================================================================
+# 1. 删除官方有依赖缺陷的 sing-box 目录
+rm -rf feeds/packages/net/sing-box
+
+# 2. 优先从已拉取的 small 或 kenzo 源复制适配好的 sing-box；若无则从 kenzo 仓库直拉最新 sing-box
+if [ -d "feeds/small/sing-box" ]; then
+    cp -rf feeds/small/sing-box feeds/packages/net/sing-box
+elif [ -d "feeds/kenzo/sing-box" ]; then
+    cp -rf feeds/kenzo/sing-box feeds/packages/net/sing-box
+else
+    git clone --depth=1 https://github.com /tmp/small-pkg
+    cp -rf /tmp/small-pkg/sing-box feeds/packages/net/sing-box
+    rm -rf /tmp/small-pkg
+fi
+
+# 3. 彻底剔除 Makefile 中残留的 libcronet 依赖（防止触发缺失依赖警告或编译中止）
+sed -i 's/+libcronet//g' feeds/packages/net/sing-box/Makefile
+sed -i 's/with_utls//g' feeds/packages/net/sing-box/Makefile 2>/dev/null || true
+
+# 4. 重新刷新 feeds 索引并强制安装替换后的 sing-box
+./scripts/feeds update -i
+./scripts/feeds install -f -p packages sing-box
+
