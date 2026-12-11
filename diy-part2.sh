@@ -32,7 +32,8 @@ fi
 find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
 git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
 cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
-sed -i 's/+libcronet//g; s/with_cronet//g' feeds/packages/net/sing-box/Makefile
+sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
+
 find feeds/ package/ -path "*/luci-app-homeproxy/Makefile" -exec sed -i 's/sing-box>=[^ )]*/sing-box/g' {} +
 ./scripts/feeds update -i && ./scripts/feeds install -a -f
 
