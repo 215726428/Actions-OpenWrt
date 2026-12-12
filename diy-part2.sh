@@ -30,7 +30,7 @@ fi
 
 # 5. 替换新版 sing-box（彻底清除 libcronet/naive_outbound 依赖行，解除 homeproxy 版本锁，并执行编译前自检）
 find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
-git clone --depth=1 https://github.com /tmp/imm-pkg
+git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
 cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
 
 # 5.1 彻底删除 sing-box Makefile 中任何包含 libcronet 或 NAIVE_OUTBOUND 的依赖行与编译标签
