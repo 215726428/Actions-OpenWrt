@@ -23,28 +23,43 @@ rm -rf feeds/small/luci-app-ssr-plus
 rm -rf feeds/small/3proxy
 rm -rf package/network/services/3proxy
 
-# 4. 确保 Lucky 全能反代与 DDNS 为最新版（若 feeds 中版本较旧则优先使用官方源码）
+# 4. 确保 Lucky 全能反代与 DDNS 存在
 if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
-# 5. 替换新版 sing-box（采用 ImmortalWrt 官方源适配 Go 1.27，剔除 libcronet 依赖并解除 homeproxy 版本锁）
-find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
-git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
-cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
-sed -i 's/[+:]libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
-# 5. 强制全局统一使用 small 源的最新版 sing-box（1.15.0_alpha18，原生满足 homeproxy 要求），彻底清理其他源的旧版与 libcronet 依赖
+# 5. 核心排雷：锁定 small 源 sing-box (1.15.0_alpha18)，彻底清除旧版 1.14.3 与 libcronet/NAIVE_OUTBOUND
 mkdir -p /tmp/singbox_keep
-cp -rf feeds/small/sing-box/* /tmp/singbox_keep/
-find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
+if [ -d "feeds/small/sing-box" ]; then
+    cp -rf feeds/small/sing-box/* /tmp/singbox_keep/
+else
+    echo "ERROR: feeds/small/sing-box 不存在！" && exit 1
+fi
+
+find feeds/ package/ -maxdepth 4 -type d -name "sing-box" -exec rm -rf {} + 2>/dev/null || true
 mkdir -p feeds/packages/net/sing-box
 cp -rf /tmp/singbox_keep/* feeds/packages/net/sing-box/
 rm -rf /tmp/singbox_keep
 
 sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
 sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
-sed -i 's/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
+sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
+# 6. 原生注入全中文 VPN -> ZeroTier 控制面板（完整补齐目录与 Makefile 头部）
+rm -rf feeds/kenzo/luci-app-zerotier*
+rm -rf feeds/small/luci-app-zerotier*
+rm -rf package/luci-app-zerotier*
+
+mkdir -p package/luci-app-zerotier-custom/luasrc/controller
+mkdir -p package/luci-app-zerotier-custom/luasrc/model/cbi/zerotier
+mkdir -p package/luci-app-zerotier-custom/luasrc/view/zerotier
+
+cat << 'EOF' > package/luci-app-zerotier-custom/Makefile
+include $(TOPDIR)/rules.mk
+
+LUCI_TITLE:=LuCI support for ZeroTier (Chinese)
+LUCI_DEPENDS:=+zerotier +luci-compat
+PKG_VERSION:=1.0
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk
@@ -82,7 +97,7 @@ s.addremove = false
 o = s:option(Flag, "enabled", translate("启用 ZeroTier"))
 o.rmempty = false
 
-o = s:DynamicList("join", translate("ZeroTier 网络 ID"))
+o = s:option(DynamicList, "join", translate("ZeroTier 网络 ID"))
 o.datatype = "and(hexstring,rangelength(16,16))"
 
 o = s:option(Flag, "nat", translate("自动允许客户端 NAT"))
@@ -111,7 +126,6 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
 	}
 );
 //]]></script>
-<style>.mar-10 {margin-left: 50px; margin-right: 10px;}</style>
 <fieldset class="cbi-section">
 	<p id="zerotier_status">
 		<em><%:正在获取运行状态...%></em>
@@ -119,7 +133,7 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
 </fieldset>
 EOF
 
-# 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板（零命令行纯网页操作）
+# 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板
 rm -rf feeds/kenzo/luci-app-tailscale*
 rm -rf feeds/small/luci-app-tailscale*
 rm -rf package/luci-app-tailscale*
@@ -134,7 +148,7 @@ cat << 'EOF' > package/luci-app-tailscale-custom/Makefile
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI support for Tailscale & Headscale Toggle Control (Chinese)
-LUCI_DEPENDS:=+tailscale
+LUCI_DEPENDS:=+tailscale +luci-compat
 PKG_VERSION:=1.3
 PKG_RELEASE:=1
 
@@ -182,7 +196,6 @@ start() {
 		return 0
 	fi
 
-	# 同步监听端口到系统 tailscale 服务脚本
 	if [ -n "$port" ] && [ -f /etc/init.d/tailscale ]; then
 		sed -i "s/--port=[0-9]*/--port=$port/g" /etc/init.d/tailscale 2>/dev/null || true
 	fi
@@ -199,7 +212,6 @@ start() {
 	[ -n "$subnet_routes" ] && args="$args --advertise-routes=$subnet_routes"
 	[ -n "$extra_flags" ] && args="$args $extra_flags"
 
-	# 捕获 tailscale up 输出的授权链接写入临时文件供网页直接渲染点击
 	/usr/sbin/tailscale up $args >/tmp/tailscale_up.log 2>&1 &
 }
 
@@ -233,10 +245,9 @@ function act_status()
 	local backend = status_out:match('"BackendState"%s*:%s*"([^"]+)"') or "Stopped"
 	local auth_url = status_out:match('"AuthURL"%s*:%s*"([^"]+)"') or ""
 
-	-- 双保险：若 json 未返回 AuthURL，则从 tailscale up 日志中提取 https:// 绑定链接
 	if auth_url == "" and nixio.fs.access("/tmp/tailscale_up.log") then
 		local log_txt = nixio.fs.readfile("/tmp/tailscale_up.log") or ""
-		auth_url = log_txt:match("(https://[^%s"']+)") or ""
+		auth_url = log_txt:match("(https://[^%s\"']+)") or ""
 	end
 
 	local ts_ip = luci.sys.exec("tailscale ip -4 2>/dev/null"):gsub("%s+", "")
@@ -384,7 +395,24 @@ uci set system.@system[0].timezone='CST-8'
 uci commit luci
 uci commit system
 
-# 7.2 固化双 IP（10.0.0.2 + 浮动网关 10.0.0.250）及旁路由参数
+# 7.2 By Luckychen 个性化签名（系统信息 + Argon 3.0 footer.ut）
+sed -i 's/DISTRIB_DESCRIPTION=.*/DISTRIB_DESCRIPTION="OpenWrt 25.12 Custom By Luckychen"/g' /etc/openwrt_release 2>/dev/null || true
+sed -i 's/PRETTY_NAME=.*/PRETTY_NAME="OpenWrt 25.12 Custom By Luckychen"/g' /etc/os-release 2>/dev/null || true
+for footer in $(find /usr/share/ucode /www/luci-static -name "footer.ut" 2>/dev/null); do
+    if ! grep -q "By Luckychen" "$footer"; then
+        sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$footer" 2>/dev/null || true
+    fi
+done
+
+# 7.3 uhttpd 高并发提速（消除 LuCI 页面加载慢）
+uci set uhttpd.main.max_requests='200'
+uci set uhttpd.main.max_connections='200'
+uci set uhttpd.main.script_timeout='120'
+uci set uhttpd.main.network_timeout='60'
+uci set uhttpd.main.tcp_keepalive='1'
+uci commit uhttpd
+
+# 7.4 固化双 IP（10.0.0.2 + 浮动网关 10.0.0.250）及旁路由参数
 uci set network.lan.proto='static'
 uci set network.lan.ipaddr='10.0.0.2'
 uci set network.lan.netmask='255.255.255.0'
@@ -399,20 +427,19 @@ uci set network.lan_vip.device='br-lan'
 uci set network.lan_vip.ipaddr='10.0.0.250'
 uci set network.lan_vip.netmask='255.255.255.0'
 
-# 注册 tailscale 接口防 netifd 抹除 IPv4 地址
 uci set network.tailscale=interface
 uci set network.tailscale.proto='none'
 uci set network.tailscale.device='tailscale0'
 uci commit network
 
-# 7.3 关闭 LAN 口 DHCPv4/IPv6 并允许非本地网段 DNS 查询（localservice='0'）
+# 7.5 关闭 LAN 口 DHCPv4/IPv6 并允许非本地网段 DNS 查询（localservice='0'）
 uci set dhcp.lan.ignore='1'
 uci set dhcp.lan.dhcpv6='disabled'
 uci set dhcp.lan.ra='disabled'
 uci set dhcp.@dnsmasq[0].localservice='0'
 uci commit dhcp
 
-# 7.4 防火墙开启 LAN 区域动态伪装（masq='1'）并纳管 lan_vip 与 tailscale
+# 7.6 防火墙开启 LAN 区域动态伪装（masq='1'）并纳管 lan_vip 与 tailscale
 uci set firewall.@zone[0].masq='1'
 uci set firewall.@zone[0].mtu_fix='1'
 uci del firewall.@zone[0].network 2>/dev/null
@@ -421,12 +448,12 @@ uci add_list firewall.@zone[0].network='lan_vip'
 uci add_list firewall.@zone[0].network='tailscale'
 uci commit firewall
 
-# 7.5 屏蔽自定义源 apk update 报错（若存在无签名本地源）
+# 7.7 屏蔽自定义源 apk update 报错
 if [ -f /etc/apk/repositories ]; then
     sed -i '/file:/d' /etc/apk/repositories
 fi
 
-# 7.6 开启 ttyd 与 tailscale（含图形化开关控制服务）自启；其余科学引擎与 ZeroTier 出厂默认禁用防端口冲突
+# 7.8 开启 ttyd 与 tailscale（含图形化开关控制服务）自启；其余科学引擎与 ZeroTier 出厂默认禁用
 if [ -f /etc/init.d/ttyd ]; then
     uci set ttyd.@ttyd[0].interface=''
     uci commit ttyd
@@ -449,7 +476,13 @@ done
 
 exit 0
 EOF
-# 9. 编译前 3 秒自检断言（确保 sing-box 为 1.15.0+ 且无 libcronet/NAIVE_OUTBOUND 残留）
+chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
+
+# 8. 关键：刷新 package/ 顶层索引，确保新版 sing-box 与所有自定义面板被 make defconfig 识别！
+./scripts/feeds update -i
+./scripts/feeds install -a -f
+
+# 9. 编译前 3 秒自检断言
 if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
@@ -459,3 +492,4 @@ fi
 if [ ! -f "package/luci-app-tailscale-custom/Makefile" ] || [ ! -f "package/luci-app-zerotier-custom/Makefile" ]; then
     echo "ERROR: 自定义 Tailscale/ZeroTier LuCI 面板目录生成失败！" && exit 1
 fi
+echo "SUCCESS: diy-part2.sh 全部校验通过！"
