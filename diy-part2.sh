@@ -28,14 +28,30 @@ if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
-# 5. 替换新版 sing-box（采用 ImmortalWrt 官方源适配 Go 1.27，剔除 libcronet 依赖并解除 homeproxy 版本锁）
+# 5. 替换新版 sing-box（彻底清除 libcronet/naive_outbound 依赖行，解除 homeproxy 版本锁，并执行编译前自检）
 find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
-git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
+git clone --depth=1 https://github.com /tmp/imm-pkg
 cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
-sed -i 's/[+:]libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
-find feeds/ package/ -name "Makefile" -exec grep -l "sing-box>=" {} + | xargs -r sed -i 's/sing-box>=[^ )\\]*/sing-box/g'
+
+# 5.1 彻底删除 sing-box Makefile 中任何包含 libcronet 或 NAIVE_OUTBOUND 的依赖行与编译标签
+sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
+sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
+sed -i 's/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
+
+# 5.2 全局解除所有插件（含 homeproxy）对 sing-box 的版本号限制，并清理缓存索引
+find feeds/ package/ -name "Makefile" -exec grep -l "sing-box>=" {} + | xargs -r sed -i -E 's/\+?sing-box>=[^ )\\"]+/\+sing-box/g'
 find feeds/ package/ -path "*homeproxy*" -name "*.lua" -exec sed -i 's/1\.15\.0/1.10.0/g' {} + 2>/dev/null || true
+rm -rf tmp/
 ./scripts/feeds update -i && ./scripts/feeds install -a -f
+
+# 5.3 编译前 3 秒自检断言（若仍有残留直接中止，绝不浪费编译时间）
+if grep -E "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile; then
+    echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
+fi
+if grep -rn "sing-box>=" feeds/ package/ 2>/dev/null; then
+    echo "ERROR: 仍有 Makefile 残留 sing-box>= 版本锁定！" && exit 1
+fi
+
 
 # 6. 原生注入全中文 VPN -> ZeroTier LuCI 界面（适配 OpenWrt 25.12 无独立 luci-app-zerotier 痛点）
 mkdir -p package/luci-app-zerotier-custom/luasrc/controller
