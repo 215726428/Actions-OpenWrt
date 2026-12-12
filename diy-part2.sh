@@ -38,9 +38,9 @@ sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
 sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
 sed -i 's/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
-# 5.2 全局解除所有插件（含 homeproxy）对 sing-box 的版本号限制，并清理缓存索引
-find feeds/ package/ -name "Makefile" -exec grep -l "sing-box>=" {} + | xargs -r sed -i -E 's/\+?sing-box>=[^ )\\"]+/\+sing-box/g'
-find feeds/ package/ -path "*homeproxy*" -name "*.lua" -exec sed -i 's/1\.15\.0/1.10.0/g' {} + 2>/dev/null || true
+# 5.2 全局解除所有插件（含 homeproxy 软链接目录）对 sing-box 1.15.0 的版本号限制，并清理缓存索引
+find -L feeds/ package/ -name "Makefile" -exec grep -l "1\.15\.0" {} + | xargs -r sed -i 's/1\.15\.0[^ )\\"]*/1.14.0/g'
+find -L feeds/ package/ -path "*homeproxy*" -name "*.lua" -exec sed -i 's/1\.15\.0/1.10.0/g' {} + 2>/dev/null || true
 rm -rf tmp/
 ./scripts/feeds update -i && ./scripts/feeds install -a -f
 
@@ -48,10 +48,9 @@ rm -rf tmp/
 if grep -E "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
-if grep -rn "sing-box>=" feeds/ package/ 2>/dev/null; then
-    echo "ERROR: 仍有 Makefile 残留 sing-box>= 版本锁定！" && exit 1
+if grep -rn "1\.15\.0_alpha" feeds/ package/ 2>/dev/null; then
+    echo "ERROR: 仍有 Makefile 残留 sing-box 1.15.0_alpha 版本锁定！" && exit 1
 fi
-
 
 # 6. 原生注入全中文 VPN -> ZeroTier LuCI 界面（适配 OpenWrt 25.12 无独立 luci-app-zerotier 痛点）
 mkdir -p package/luci-app-zerotier-custom/luasrc/controller
