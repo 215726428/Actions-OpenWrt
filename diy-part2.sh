@@ -449,4 +449,13 @@ done
 
 exit 0
 EOF
-chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
+# 9. 编译前 3 秒自检断言（确保 sing-box 为 1.15.0+ 且无 libcronet/NAIVE_OUTBOUND 残留）
+if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
+    echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
+fi
+if ! grep -q "1\.15\." feeds/packages/net/sing-box/Makefile; then
+    echo "ERROR: sing-box 版本不是 1.15.x，会与 homeproxy 冲突！" && exit 1
+fi
+if [ ! -f "package/luci-app-tailscale-custom/Makefile" ] || [ ! -f "package/luci-app-zerotier-custom/Makefile" ]; then
+    echo "ERROR: 自定义 Tailscale/ZeroTier LuCI 面板目录生成失败！" && exit 1
+fi
