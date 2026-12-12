@@ -89,6 +89,8 @@ jobs:
       run: |
         cd openwrt
         make defconfig
+        sed -i 's/CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=2048/g' .config
+        grep -q "CONFIG_TARGET_ROOTFS_PARTSIZE=2048" .config || echo "CONFIG_TARGET_ROOTFS_PARTSIZE=2048" >> .config
         make download -j8
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
