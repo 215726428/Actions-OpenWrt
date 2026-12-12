@@ -33,22 +33,18 @@ find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
 git clone --depth=1 https://github.com/immortalwrt/packages.git /tmp/imm-pkg
 cp -rf /tmp/imm-pkg/net/sing-box feeds/packages/net/sing-box && rm -rf /tmp/imm-pkg
 sed -i 's/[+:]libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
-find feeds/ package/ -name "Makefile" -exec grep -l "sing-box>=" {} + | xargs -r sed -i 's/sing-box>=[^ )\\]*/sing-box/g'
-find feeds/ package/ -path "*homeproxy*" -name "*.lua" -exec sed -i 's/1\.15\.0/1.10.0/g' {} + 2>/dev/null || true
-./scripts/feeds update -i && ./scripts/feeds install -a -f
+# 5. 强制全局统一使用 small 源的最新版 sing-box（1.15.0_alpha18，原生满足 homeproxy 要求），彻底清理其他源的旧版与 libcronet 依赖
+mkdir -p /tmp/singbox_keep
+cp -rf feeds/small/sing-box/* /tmp/singbox_keep/
+find feeds/ package/ -maxdepth 4 -type d -name "sing-box" | xargs -r rm -rf
+mkdir -p feeds/packages/net/sing-box
+cp -rf /tmp/singbox_keep/* feeds/packages/net/sing-box/
+rm -rf /tmp/singbox_keep
 
-# 6. 原生注入全中文 VPN -> ZeroTier LuCI 界面（适配 OpenWrt 25.12 无独立 luci-app-zerotier 痛点）
-mkdir -p package/luci-app-zerotier-custom/luasrc/controller
-mkdir -p package/luci-app-zerotier-custom/luasrc/model/cbi/zerotier
-mkdir -p package/luci-app-zerotier-custom/luasrc/view/zerotier
-mkdir -p package/luci-app-zerotier-custom/po/zh-cn
+sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
+sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
+sed -i 's/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
-cat << 'EOF' > package/luci-app-zerotier-custom/Makefile
-include $(TOPDIR)/rules.mk
-
-LUCI_TITLE:=LuCI support for ZeroTier (Chinese)
-LUCI_DEPENDS:=+zerotier
-PKG_VERSION:=1.0
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk
