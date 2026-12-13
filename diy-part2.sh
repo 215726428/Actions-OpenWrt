@@ -45,7 +45,7 @@ sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
 sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
 sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
-# 6. 原生注入全中文 VPN -> ZeroTier 控制面板（完整补齐目录与 Makefile 头部）
+# 6. 原生注入全中文 VPN -> ZeroTier 控制面板
 rm -rf feeds/kenzo/luci-app-zerotier*
 rm -rf feeds/small/luci-app-zerotier*
 rm -rf package/luci-app-zerotier*
@@ -134,6 +134,7 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
 EOF
 
 # 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板
+#     使用独立配置文件 /etc/config/tailscale_ui，彻底避开官方 tailscale 包的 /etc/config/tailscale 文件冲突
 rm -rf feeds/kenzo/luci-app-tailscale*
 rm -rf feeds/small/luci-app-tailscale*
 rm -rf package/luci-app-tailscale*
@@ -149,7 +150,7 @@ include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI support for Tailscale & Headscale Toggle Control (Chinese)
 LUCI_DEPENDS:=+tailscale +luci-compat
-PKG_VERSION:=1.3
+PKG_VERSION:=1.4
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk
@@ -157,7 +158,7 @@ include $(TOPDIR)/feeds/luci/luci.mk
 # call BuildPackage - OpenWrt buildroot signature
 EOF
 
-cat << 'EOF' > package/luci-app-tailscale-custom/root/etc/config/tailscale
+cat << 'EOF' > package/luci-app-tailscale-custom/root/etc/config/tailscale_ui
 config tailscale 'settings'
 	option enabled '1'
 	option port '41641'
@@ -176,7 +177,7 @@ START=99
 STOP=10
 
 start() {
-	config_load tailscale
+	config_load tailscale_ui
 	local enabled port login_server authkey accept_routes exit_node subnet_routes extra_flags
 	config_get_bool enabled settings enabled 1
 	config_get port settings port "41641"
@@ -196,13 +197,17 @@ start() {
 		return 0
 	fi
 
-	if [ -n "$port" ] && [ -f /etc/init.d/tailscale ]; then
-		sed -i "s/--port=[0-9]*/--port=$port/g" /etc/init.d/tailscale 2>/dev/null || true
+	# 同步监听端口至官方 tailscale 配置（如存在）
+	if [ -n "$port" ] && uci -q get tailscale.settings >/dev/null 2>&1; then
+		uci set tailscale.settings.port="$port"
+		uci commit tailscale
 	fi
 
 	/etc/init.d/tailscale enable >/dev/null 2>&1
-	/etc/init.d/tailscale start >/dev/null 2>&1
-	sleep 2
+	if ! pgrep tailscaled >/dev/null 2>&1; then
+		/etc/init.d/tailscale start >/dev/null 2>&1
+		sleep 2
+	fi
 
 	local args="--reset"
 	[ -n "$login_server" ] && args="$args --login-server=$login_server"
@@ -272,7 +277,7 @@ end
 EOF
 
 cat << 'EOF' > package/luci-app-tailscale-custom/luasrc/model/cbi/tailscale/settings.lua
-m = Map("tailscale", translate("Tailscale / Headscale 组网中心"), translate("纯网页可视化控制：勾选启用并保存后，下方状态栏会自动弹出官网/Headscale 绑定链接，全程无需命令行。"))
+m = Map("tailscale_ui", translate("Tailscale / Headscale 组网中心"), translate("纯网页可视化控制：勾选启用并保存后，下方状态栏会自动弹出官网/Headscale 绑定链接，全程无需命令行。"))
 m:section(SimpleSection).template = "tailscale/tailscale_status"
 
 s = m:section(NamedSection, "settings", "tailscale", translate("开关与核心参数"))
@@ -453,15 +458,11 @@ if [ -f /etc/apk/repositories ]; then
     sed -i '/file:/d' /etc/apk/repositories
 fi
 
-# 7.8 开启 ttyd 与 tailscale（含图形化开关控制服务）自启；其余科学引擎与 ZeroTier 出厂默认禁用
+# 7.8 开启 ttyd 与 tailscale-helper 统一自启；其余科学引擎与 ZeroTier 出厂默认禁用
 if [ -f /etc/init.d/ttyd ]; then
     uci set ttyd.@ttyd[0].interface=''
     uci commit ttyd
     /etc/init.d/ttyd enable
-fi
-
-if [ -f /etc/init.d/tailscale ]; then
-    /etc/init.d/tailscale enable
 fi
 
 if [ -f /etc/init.d/tailscale-helper ]; then
@@ -478,18 +479,21 @@ exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
 
-# 8. 关键：刷新 package/ 顶层索引，确保新版 sing-box 与所有自定义面板被 make defconfig 识别！
+# 8. 刷新 package/ 顶层索引，确保新版 sing-box 与所有自定义面板被 make defconfig 识别
 ./scripts/feeds update -i
 ./scripts/feeds install -a -f
 
-# 9. 编译前 3 秒自检断言
+# 9. 编译前自检断言（含防 apk 文件覆盖冲突检查）
 if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
 if ! grep -q "1\.15\." feeds/packages/net/sing-box/Makefile; then
     echo "ERROR: sing-box 版本不是 1.15.x，会与 homeproxy 冲突！" && exit 1
 fi
-if [ ! -f "package/luci-app-tailscale-custom/Makefile" ] || [ ! -f "package/luci-app-zerotier-custom/Makefile" ]; then
-    echo "ERROR: 自定义 Tailscale/ZeroTier LuCI 面板目录生成失败！" && exit 1
+if [ -f "package/luci-app-tailscale-custom/root/etc/config/tailscale" ]; then
+    echo "ERROR: 检测到与官方 tailscale 冲突的 /etc/config/tailscale 文件！" && exit 1
+fi
+if [ ! -f "package/luci-app-tailscale-custom/root/etc/config/tailscale_ui" ] || [ ! -f "package/luci-app-zerotier-custom/Makefile" ]; then
+    echo "ERROR: 自定义 Tailscale/ZeroTier LuCI 面板生成不完整！" && exit 1
 fi
 echo "SUCCESS: diy-part2.sh 全部校验通过！"
