@@ -16,7 +16,6 @@ rm -rf feeds/small/luci-app-argon-config
 rm -rf package/luci-theme-argon
 rm -rf package/luci-app-argon-config
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
-# 清理克隆目录中可能自带的旧版 argon-config 子目录，防止翻译包反向拉起旧版配置中心
 rm -rf package/luci-theme-argon/luci-app-argon-config
 
 # 3. 彻底清理 SSR-Plus 与残缺 3proxy（零 GCC 报错保障）
@@ -49,19 +48,183 @@ sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
 sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
 # 5.5 排雷：确保 iStore 应用商店与 DiskMan 依赖完整且无重复包冲突
-#     移除 kenzo 中可能与 linkease/istore 或 linkease/nas 重复的旧版目录，统一由官方 istore/nas 源提供
 rm -rf feeds/kenzo/luci-app-store
 rm -rf feeds/kenzo/quickstart
 rm -rf feeds/kenzo/luci-lib-taskd
 rm -rf feeds/kenzo/taskd
 rm -rf feeds/kenzo/luci-app-diskman
 
-#     适配 OpenWrt 25.12 新版 apk 环境，移除 luci-app-store 中可能触发 opkg 阻塞的旧检索引导
 if [ -f "feeds/istore/luci/luci-app-store/Makefile" ]; then
     sed -i 's/+opkg//g' feeds/istore/luci/luci-app-store/Makefile
 fi
 
-# 6. 原生注入全中文 VPN -> ZeroTier 控制面板（状态查询增加 1s 超时防卡页面）
+# 5.6 原生注入全中文「系统 -> 关机」与「系统 -> 定时重启」面板（100% 解决第三方源缺失/不兼容问题）
+rm -rf feeds/kenzo/luci-app-poweroff* feeds/small/luci-app-poweroff* package/luci-app-poweroff*
+rm -rf feeds/kenzo/luci-app-autoreboot* feeds/small/luci-app-autoreboot* package/luci-app-autoreboot*
+
+# 5.6.1 系统关机面板 (luci-app-poweroff-custom)
+mkdir -p package/luci-app-poweroff-custom/luasrc/controller
+mkdir -p package/luci-app-poweroff-custom/luasrc/view/poweroff
+
+cat << 'EOF' > package/luci-app-poweroff-custom/Makefile
+include $(TOPDIR)/rules.mk
+
+LUCI_TITLE:=LuCI support for System Poweroff Button (Chinese)
+LUCI_DEPENDS:=+luci-compat
+PKG_VERSION:=1.0
+PKG_RELEASE:=1
+
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature
+EOF
+
+cat << 'EOF' > package/luci-app-poweroff-custom/luasrc/controller/poweroff.lua
+module("luci.controller.poweroff", package.seeall)
+
+function index()
+	entry({"admin", "system", "poweroff"}, template("poweroff/poweroff"), _("关机"), 92).dependent = true
+	entry({"admin", "system", "poweroff", "exec"}, call("act_poweroff")).leaf = true
+end
+
+function act_poweroff()
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ ok = true })
+	luci.sys.call("(sleep 1; /sbin/poweroff) >/dev/null 2>&1 &")
+end
+EOF
+
+cat << 'EOF' > package/luci-app-poweroff-custom/luasrc/view/poweroff/poweroff.htm
+<%+header%>
+<h2 name="content"><%:系统关机%></h2>
+<div class="cbi-map-descr"><%:点击下方按钮将安全关闭 OpenWrt 系统电源（关闭后需在 ESXi 管理界面手动开启虚拟机）。%></div>
+<fieldset class="cbi-section">
+	<p id="poweroff_msg" style="font-size:14px; color:#b91c1c; font-weight:bold;"></p>
+	<input type="button" class="btn cbi-button cbi-button-reset" value="立即关闭系统电源" onclick="doPoweroff()" />
+</fieldset>
+<script type="text/javascript">//<![CDATA[
+function doPoweroff() {
+	if (confirm('确定要立即关闭 OpenWrt 系统电源吗？')) {
+		document.getElementById('poweroff_msg').textContent = '正在执行安全关机指令，请稍候...';
+		XHR.get('<%=url([[admin]], [[system]], [[poweroff]], [[exec]])%>', null, function() {});
+	}
+}
+//]]></script>
+<%+footer%>
+EOF
+
+# 5.6.2 系统定时重启面板 (luci-app-autoreboot-custom)
+mkdir -p package/luci-app-autoreboot-custom/luasrc/controller
+mkdir -p package/luci-app-autoreboot-custom/luasrc/model/cbi/autoreboot
+mkdir -p package/luci-app-autoreboot-custom/root/etc/config
+mkdir -p package/luci-app-autoreboot-custom/root/etc/init.d
+
+cat << 'EOF' > package/luci-app-autoreboot-custom/Makefile
+include $(TOPDIR)/rules.mk
+
+LUCI_TITLE:=LuCI support for Scheduled AutoReboot (Chinese)
+LUCI_DEPENDS:=+luci-compat
+PKG_VERSION:=1.0
+PKG_RELEASE:=1
+
+include $(TOPDIR)/feeds/luci/luci.mk
+
+# call BuildPackage - OpenWrt buildroot signature
+EOF
+
+cat << 'EOF' > package/luci-app-autoreboot-custom/root/etc/config/autoreboot
+config autoreboot 'settings'
+	option enable '0'
+	option week '7'
+	option hour '4'
+	option minute '0'
+EOF
+
+cat << 'EOF' > package/luci-app-autoreboot-custom/root/etc/init.d/autoreboot
+#!/bin/sh /etc/rc.common
+
+START=98
+STOP=10
+
+start() {
+	config_load autoreboot
+	local enable week hour minute
+	config_get_bool enable settings enable 0
+	config_get week settings week "7"
+	config_get hour settings hour "4"
+	config_get minute settings minute "0"
+
+	mkdir -p /etc/crontabs
+	touch /etc/crontabs/root
+	sed -i '/# LUCKYCHEN_AUTOREBOOT/d' /etc/crontabs/root
+
+	if [ "$enable" -eq 1 ]; then
+		local cron_w="*"
+		[ "$week" != "0" ] && cron_w="$week"
+		echo "$minute $hour * * $cron_w sleep 5 && touch /etc/banner && reboot # LUCKYCHEN_AUTOREBOOT" >> /etc/crontabs/root
+	fi
+
+	/etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+
+stop() {
+	if [ -f /etc/crontabs/root ]; then
+		sed -i '/# LUCKYCHEN_AUTOREBOOT/d' /etc/crontabs/root
+		/etc/init.d/cron restart >/dev/null 2>&1 || true
+	fi
+}
+
+restart() {
+	start
+}
+EOF
+chmod +x package/luci-app-autoreboot-custom/root/etc/init.d/autoreboot
+
+cat << 'EOF' > package/luci-app-autoreboot-custom/luasrc/controller/autoreboot.lua
+module("luci.controller.autoreboot", package.seeall)
+
+function index()
+	entry({"admin", "system", "autoreboot"}, cbi("autoreboot/settings"), _("定时重启"), 88).dependent = true
+end
+EOF
+
+cat << 'EOF' > package/luci-app-autoreboot-custom/luasrc/model/cbi/autoreboot/settings.lua
+m = Map("autoreboot", translate("定时重启"), translate("设置系统自动定时重启计划（默认禁用，按需勾选启用并保存）。"))
+
+s = m:section(NamedSection, "settings", "autoreboot", translate("计划任务设置"))
+s.addremove = false
+
+o = s:option(Flag, "enable", translate("启用定时重启"))
+o.rmempty = false
+o.default = 0
+
+o = s:option(ListValue, "week", translate("执行周期"))
+o:value("0", translate("每天"))
+o:value("1", translate("每周一"))
+o:value("2", translate("每周二"))
+o:value("3", translate("每周三"))
+o:value("4", translate("每周四"))
+o:value("5", translate("每周五"))
+o:value("6", translate("每周六"))
+o:value("7", translate("每周日"))
+o.default = "7"
+
+o = s:option(Value, "hour", translate("小时 (0-23)"))
+o.datatype = "range(0,23)"
+o.default = "4"
+
+o = s:option(Value, "minute", translate("分钟 (0-59)"))
+o.datatype = "range(0,59)"
+o.default = "0"
+
+function m.on_commit(self)
+	luci.sys.call("/etc/init.d/autoreboot restart >/dev/null 2>&1 &")
+end
+
+return m
+EOF
+
+# 6. 原生注入全中文 VPN -> ZeroTier 控制面板
 rm -rf feeds/kenzo/luci-app-zerotier*
 rm -rf feeds/small/luci-app-zerotier*
 rm -rf package/luci-app-zerotier*
@@ -150,8 +313,6 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
 EOF
 
 # 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板
-#     1) 使用独立配置文件 /etc/config/tailscale_ui 避开官方 tailscale 包冲突
-#     2) 状态查询增加 timeout 1 与进程前置判断，杜绝未运行/未登录时阻塞前端导致“加载视图”卡顿
 rm -rf feeds/kenzo/luci-app-tailscale*
 rm -rf feeds/small/luci-app-tailscale*
 rm -rf package/luci-app-tailscale*
@@ -484,7 +645,7 @@ if [ -f /etc/apk/repositories ]; then
     sed -i '/istore\|kenzo\|momo\|nas\|nikki\|oaf\|small/d' /etc/apk/repositories
 fi
 
-# 7.8 开启 ttyd 与 tailscale-helper 统一自启；其余科学引擎与 ZeroTier 出厂默认禁用
+# 7.8 开启 ttyd 与 tailscale-helper 统一自启；其余科学引擎、ZeroTier 与定时重启出厂默认禁用
 if [ -f /etc/init.d/ttyd ]; then
     uci set ttyd.@ttyd[0].interface=''
     uci commit ttyd
@@ -495,7 +656,7 @@ if [ -f /etc/init.d/tailscale-helper ]; then
     /etc/init.d/tailscale-helper enable
 fi
 
-for svc in passwall passwall2 homeproxy openclash momo nikki mosdns zerotier lucky; do
+for svc in passwall passwall2 homeproxy openclash momo nikki mosdns zerotier lucky autoreboot; do
     if [ -f "/etc/init.d/$svc" ]; then
         /etc/init.d/$svc disable
     fi
@@ -512,7 +673,7 @@ chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
 ./scripts/feeds update -i
 ./scripts/feeds install -a -f
 
-# 9. 编译前自检断言（含防 apk 冲突、防旧版 argon-config 及 iStore 存在性校验）
+# 9. 编译前自检断言（含防 apk 冲突、防旧版 argon-config、iStore 及关机/定时重启校验）
 if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
@@ -524,6 +685,9 @@ if [ -f "package/luci-app-tailscale-custom/root/etc/config/tailscale" ]; then
 fi
 if [ ! -d "feeds/istore/luci/luci-app-store" ] && [ ! -d "package/feeds/istore/luci-app-store" ]; then
     echo "ERROR: iStore (luci-app-store) 源未正确加载！" && exit 1
+fi
+if [ ! -f "package/luci-app-poweroff-custom/Makefile" ] || [ ! -f "package/luci-app-autoreboot-custom/Makefile" ]; then
+    echo "ERROR: 自定义 关机/定时重启 LuCI 面板生成不完整！" && exit 1
 fi
 if [ ! -f "package/luci-app-tailscale-custom/root/etc/config/tailscale_ui" ] || [ ! -f "package/luci-app-zerotier-custom/Makefile" ]; then
     echo "ERROR: 自定义 Tailscale/ZeroTier LuCI 面板生成不完整！" && exit 1
