@@ -8,13 +8,13 @@
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
 sed -i 's/OpenWrt/OpenWrt_CCL/g' package/base-files/files/bin/config_generate
 
-# 1.1 编译期直接修改 base-files 发行版描述与版本模板（让状态概览页「固件版本」与 SSH 横幅原生显示 By Luckychen）
+# 1.1 编译期直接修改 base-files 发行版描述、版本模板与 include/version.mk（状态概览页「固件版本」栏原生显示 By Luckychen）
 find package/base-files/ -type f \( -name "openwrt_release" -o -name "os-release" -o -name "banner" \) -exec sed -i 's/OpenWrt %V/OpenWrt %V Custom By Luckychen/g' {} + 2>/dev/null || true
 if [ -f "include/version.mk" ]; then
     sed -i 's/VERSION_DIST:=OpenWrt/VERSION_DIST:=OpenWrt By Luckychen/g' include/version.mk
 fi
 
-# 2. 替换最新 Argon 3.0 主题（内置配置中心，彻底移除旧版 luci-app-argon-config 防止与 3.0 冲突）
+# 2. 替换最新 Argon 3.0 主题（内置配置中心，彻底移除所有源里的旧版 luci-app-argon-config）
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/kenzo/luci-theme-argon
 rm -rf feeds/kenzo/luci-app-argon-config
@@ -23,8 +23,9 @@ rm -rf package/luci-theme-argon
 rm -rf package/luci-app-argon-config
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
 rm -rf package/luci-theme-argon/luci-app-argon-config
+find feeds/ package/ -maxdepth 4 -type d -name "*argon-config*" -exec rm -rf {} + 2>/dev/null || true
 
-# 2.1 编译期直接在 Argon 3.0 与 LuCI 基础页面页脚模板中注入 By Luckychen 签名（同时适配 Lua .htm 与 25.12 新版 ucode .ut）
+# 2.1 编译期直接在 Argon 3.0 与 LuCI 基础页面页脚模板中注入 By Luckychen 签名
 find package/luci-theme-argon feeds/luci -type f \( -name "footer.ut" -o -name "footer.htm" \) | while read -r f; do
     if ! grep -q "By Luckychen" "$f"; then
         sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$f" 2>/dev/null || true
@@ -60,16 +61,25 @@ sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
 sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
 sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
-# 5.5 排雷：确保 iStore 应用商店与 DiskMan 依赖完整且无重复包冲突
-rm -rf feeds/kenzo/luci-app-store
-rm -rf feeds/kenzo/quickstart
-rm -rf feeds/kenzo/luci-lib-taskd
-rm -rf feeds/kenzo/taskd
-rm -rf feeds/kenzo/luci-app-diskman
+# 5.5 排雷：确保 iStore 应用商店与 DiskMan 依赖完整且直接放入 package/ 顶层确保 100% 编入固件
+rm -rf feeds/kenzo/luci-app-store feeds/kenzo/quickstart feeds/kenzo/luci-lib-taskd feeds/kenzo/taskd feeds/kenzo/luci-app-diskman
+rm -rf package/istore_custom
+mkdir -p package/istore_custom
 
-if [ -f "feeds/istore/luci/luci-app-store/Makefile" ]; then
-    sed -i 's/+opkg//g' feeds/istore/luci/luci-app-store/Makefile
-fi
+for pkg_dir in \
+    feeds/istore/luci/luci-app-store \
+    feeds/nas/quickstart \
+    feeds/nas_luci/luci-app-quickstart \
+    feeds/nas_luci/luci-lib-taskd \
+    feeds/nas/taskd \
+    feeds/nas_luci/luci-lib-xterm \
+    feeds/nas_luci/luci-app-diskman; do
+    if [ -d "$pkg_dir" ]; then
+        cp -rf "$pkg_dir" package/istore_custom/
+    fi
+done
+
+find package/istore_custom/ -name "Makefile" -exec sed -i 's/+opkg//g; s/luci-lib-ipkg//g' {} + 2>/dev/null || true
 
 # 5.6 原生注入全中文「系统 -> 关机」与「系统 -> 定时重启」面板
 rm -rf feeds/kenzo/luci-app-poweroff* feeds/small/luci-app-poweroff* package/luci-app-poweroff*
@@ -590,8 +600,13 @@ mkdir -p package/base-files/files/etc/uci-defaults
 cat << 'EOF' > package/base-files/files/etc/uci-defaults/99-luckychen-init
 #!/bin/sh
 
-# 7.1 语言、主题与上海时区
-uci set luci.main.lang='zh_cn'
+# 7.1 语言、主题与上海时区（兼容 OpenWrt 25.12 新版 zh_Hans 与旧版 zh_cn）
+if uci -q get luci.languages.zh_Hans >/dev/null 2>&1; then
+    uci set luci.main.lang='zh_Hans'
+else
+    uci set luci.languages.zh_Hans='简体中文 (Chinese Simplified)'
+    uci set luci.main.lang='zh_Hans'
+fi
 uci set luci.main.mediaurlbase='/luci-static/argon'
 uci set system.@system[0].hostname='OpenWrt_CCL'
 uci set system.@system[0].zonename='Asia/Shanghai'
@@ -689,7 +704,7 @@ chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
 ./scripts/feeds update -i
 ./scripts/feeds install -a -f
 
-# 9. 编译前自检断言（含防 apk 冲突、防旧版 argon-config、iStore 及关机/定时重启校验）
+# 9. 编译前自检断言（含防 apk 冲突、防旧版 argon-config、iStore、zh_Hans 及关机/定时重启校验）
 if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
@@ -699,8 +714,8 @@ fi
 if [ -f "package/luci-app-tailscale-custom/root/etc/config/tailscale" ]; then
     echo "ERROR: 检测到与官方 tailscale 冲突的 /etc/config/tailscale 文件！" && exit 1
 fi
-if [ ! -d "feeds/istore/luci/luci-app-store" ] && [ ! -d "package/feeds/istore/luci-app-store" ]; then
-    echo "ERROR: iStore (luci-app-store) 源未正确加载！" && exit 1
+if [ ! -d "package/istore_custom/luci-app-store" ]; then
+    echo "ERROR: iStore (luci-app-store) 未复制到 package/istore_custom！" && exit 1
 fi
 if [ ! -f "package/luci-app-poweroff-custom/Makefile" ] || [ ! -f "package/luci-app-autoreboot-custom/Makefile" ]; then
     echo "ERROR: 自定义 关机/定时重启 LuCI 面板生成不完整！" && exit 1
