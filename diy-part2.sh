@@ -8,13 +8,16 @@
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
 sed -i 's/OpenWrt/OpenWrt_CCL/g' package/base-files/files/bin/config_generate
 
-# 2. 替换最新 Argon 3.0 主题（内置配置中心，移除旧 argon-config 防止冲突）
+# 2. 替换最新 Argon 3.0 主题（内置配置中心，彻底移除旧版 luci-app-argon-config 防止与 3.0 冲突）
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/kenzo/luci-theme-argon
 rm -rf feeds/kenzo/luci-app-argon-config
+rm -rf feeds/small/luci-app-argon-config
 rm -rf package/luci-theme-argon
 rm -rf package/luci-app-argon-config
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
+# 清理克隆目录中可能自带的旧版 argon-config 子目录，防止翻译包反向拉起旧版配置中心
+rm -rf package/luci-theme-argon/luci-app-argon-config
 
 # 3. 彻底清理 SSR-Plus 与残缺 3proxy（零 GCC 报错保障）
 rm -rf feeds/kenzo/luci-app-ssr-plus
@@ -45,7 +48,20 @@ sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
 sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
 sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
 
-# 6. 原生注入全中文 VPN -> ZeroTier 控制面板
+# 5.5 排雷：确保 iStore 应用商店与 DiskMan 依赖完整且无重复包冲突
+#     移除 kenzo 中可能与 linkease/istore 或 linkease/nas 重复的旧版目录，统一由官方 istore/nas 源提供
+rm -rf feeds/kenzo/luci-app-store
+rm -rf feeds/kenzo/quickstart
+rm -rf feeds/kenzo/luci-lib-taskd
+rm -rf feeds/kenzo/taskd
+rm -rf feeds/kenzo/luci-app-diskman
+
+#     适配 OpenWrt 25.12 新版 apk 环境，移除 luci-app-store 中可能触发 opkg 阻塞的旧检索引导
+if [ -f "feeds/istore/luci/luci-app-store/Makefile" ]; then
+    sed -i 's/+opkg//g' feeds/istore/luci/luci-app-store/Makefile
+fi
+
+# 6. 原生注入全中文 VPN -> ZeroTier 控制面板（状态查询增加 1s 超时防卡页面）
 rm -rf feeds/kenzo/luci-app-zerotier*
 rm -rf feeds/small/luci-app-zerotier*
 rm -rf package/luci-app-zerotier*
@@ -59,7 +75,7 @@ include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI support for ZeroTier (Chinese)
 LUCI_DEPENDS:=+zerotier +luci-compat
-PKG_VERSION:=1.0
+PKG_VERSION:=1.1
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk
@@ -134,7 +150,8 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
 EOF
 
 # 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板
-#     使用独立配置文件 /etc/config/tailscale_ui，彻底避开官方 tailscale 包的 /etc/config/tailscale 文件冲突
+#     1) 使用独立配置文件 /etc/config/tailscale_ui 避开官方 tailscale 包冲突
+#     2) 状态查询增加 timeout 1 与进程前置判断，杜绝未运行/未登录时阻塞前端导致“加载视图”卡顿
 rm -rf feeds/kenzo/luci-app-tailscale*
 rm -rf feeds/small/luci-app-tailscale*
 rm -rf package/luci-app-tailscale*
@@ -150,7 +167,7 @@ include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI support for Tailscale & Headscale Toggle Control (Chinese)
 LUCI_DEPENDS:=+tailscale +luci-compat
-PKG_VERSION:=1.4
+PKG_VERSION:=1.5
 PKG_RELEASE:=1
 
 include $(TOPDIR)/feeds/luci/luci.mk
@@ -197,7 +214,6 @@ start() {
 		return 0
 	fi
 
-	# 同步监听端口至官方 tailscale 配置（如存在）
 	if [ -n "$port" ] && uci -q get tailscale.settings >/dev/null 2>&1; then
 		uci set tailscale.settings.port="$port"
 		uci commit tailscale
@@ -246,8 +262,17 @@ end
 function act_status()
 	local e = {}
 	e.running = luci.sys.call("pgrep tailscaled >/dev/null") == 0
-	local status_out = luci.sys.exec("tailscale status --json 2>/dev/null")
-	local backend = status_out:match('"BackendState"%s*:%s*"([^"]+)"') or "Stopped"
+	if not e.running then
+		e.backend = "Stopped"
+		e.auth_url = ""
+		e.ts_ip = ""
+		luci.http.prepare_content("application/json")
+		luci.http.write_json(e)
+		return
+	end
+
+	local status_out = luci.sys.exec("timeout 1 tailscale status --json 2>/dev/null")
+	local backend = status_out:match('"BackendState"%s*:%s*"([^"]+)"') or "Starting"
 	local auth_url = status_out:match('"AuthURL"%s*:%s*"([^"]+)"') or ""
 
 	if auth_url == "" and nixio.fs.access("/tmp/tailscale_up.log") then
@@ -255,7 +280,7 @@ function act_status()
 		auth_url = log_txt:match("(https://[^%s\"']+)") or ""
 	end
 
-	local ts_ip = luci.sys.exec("tailscale ip -4 2>/dev/null"):gsub("%s+", "")
+	local ts_ip = luci.sys.exec("timeout 1 tailscale ip -4 2>/dev/null"):gsub("%s+", "")
 	e.backend = backend
 	e.auth_url = auth_url
 	e.ts_ip = ts_ip
@@ -264,7 +289,7 @@ function act_status()
 end
 
 function act_logout()
-	luci.sys.call("tailscale logout >/dev/null 2>&1; rm -f /tmp/tailscale_up.log")
+	luci.sys.call("timeout 2 tailscale logout >/dev/null 2>&1; rm -f /tmp/tailscale_up.log")
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ok = true })
 end
@@ -409,11 +434,11 @@ for footer in $(find /usr/share/ucode /www/luci-static -name "footer.ut" 2>/dev/
     fi
 done
 
-# 7.3 uhttpd 高并发提速（消除 LuCI 页面加载慢）
+# 7.3 uhttpd 高并发提速（消除 LuCI “加载视图”慢卡顿）
 uci set uhttpd.main.max_requests='200'
 uci set uhttpd.main.max_connections='200'
-uci set uhttpd.main.script_timeout='120'
-uci set uhttpd.main.network_timeout='60'
+uci set uhttpd.main.script_timeout='60'
+uci set uhttpd.main.network_timeout='30'
 uci set uhttpd.main.tcp_keepalive='1'
 uci commit uhttpd
 
@@ -453,9 +478,10 @@ uci add_list firewall.@zone[0].network='lan_vip'
 uci add_list firewall.@zone[0].network='tailscale'
 uci commit firewall
 
-# 7.7 屏蔽自定义源 apk update 报错
+# 7.7 清理不存在的第三方远程 apk 源（消除 apk 缓存警告与网页软件管理卡顿）
 if [ -f /etc/apk/repositories ]; then
     sed -i '/file:/d' /etc/apk/repositories
+    sed -i '/istore\|kenzo\|momo\|nas\|nikki\|oaf\|small/d' /etc/apk/repositories
 fi
 
 # 7.8 开启 ttyd 与 tailscale-helper 统一自启；其余科学引擎与 ZeroTier 出厂默认禁用
@@ -475,15 +501,18 @@ for svc in passwall passwall2 homeproxy openclash momo nikki mosdns zerotier luc
     fi
 done
 
+# 7.9 清理旧版 LuCI 缓存防止首次打开转圈
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/
+
 exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
 
-# 8. 刷新 package/ 顶层索引，确保新版 sing-box 与所有自定义面板被 make defconfig 识别
+# 8. 刷新 package/ 顶层索引，确保新版 sing-box、iStore、DiskMan 与所有自定义面板被 make defconfig 识别
 ./scripts/feeds update -i
 ./scripts/feeds install -a -f
 
-# 9. 编译前自检断言（含防 apk 文件覆盖冲突检查）
+# 9. 编译前自检断言（含防 apk 冲突、防旧版 argon-config 及 iStore 存在性校验）
 if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
@@ -492,6 +521,9 @@ if ! grep -q "1\.15\." feeds/packages/net/sing-box/Makefile; then
 fi
 if [ -f "package/luci-app-tailscale-custom/root/etc/config/tailscale" ]; then
     echo "ERROR: 检测到与官方 tailscale 冲突的 /etc/config/tailscale 文件！" && exit 1
+fi
+if [ ! -d "feeds/istore/luci/luci-app-store" ] && [ ! -d "package/feeds/istore/luci-app-store" ]; then
+    echo "ERROR: iStore (luci-app-store) 源未正确加载！" && exit 1
 fi
 if [ ! -f "package/luci-app-tailscale-custom/root/etc/config/tailscale_ui" ] || [ ! -f "package/luci-app-zerotier-custom/Makefile" ]; then
     echo "ERROR: 自定义 Tailscale/ZeroTier LuCI 面板生成不完整！" && exit 1
