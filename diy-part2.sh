@@ -4,9 +4,15 @@
 # Author: Luckychen
 #=================================================
 
-# 1. 默认 IP 与系统定制标识
+# 1. 默认 IP 与系统定制标识（同时直接在源码中注入 By Luckychen 签名，杜绝运行时 sed 遗漏）
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
 sed -i 's/OpenWrt/OpenWrt_CCL/g' package/base-files/files/bin/config_generate
+
+# 1.1 编译期直接修改 base-files 发行版描述与版本模板（让状态概览页「固件版本」与 SSH 横幅原生显示 By Luckychen）
+find package/base-files/ -type f \( -name "openwrt_release" -o -name "os-release" -o -name "banner" \) -exec sed -i 's/OpenWrt %V/OpenWrt %V Custom By Luckychen/g' {} + 2>/dev/null || true
+if [ -f "include/version.mk" ]; then
+    sed -i 's/VERSION_DIST:=OpenWrt/VERSION_DIST:=OpenWrt By Luckychen/g' include/version.mk
+fi
 
 # 2. 替换最新 Argon 3.0 主题（内置配置中心，彻底移除旧版 luci-app-argon-config 防止与 3.0 冲突）
 rm -rf feeds/luci/themes/luci-theme-argon
@@ -17,6 +23,13 @@ rm -rf package/luci-theme-argon
 rm -rf package/luci-app-argon-config
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
 rm -rf package/luci-theme-argon/luci-app-argon-config
+
+# 2.1 编译期直接在 Argon 3.0 与 LuCI 基础页面页脚模板中注入 By Luckychen 签名（同时适配 Lua .htm 与 25.12 新版 ucode .ut）
+find package/luci-theme-argon feeds/luci -type f \( -name "footer.ut" -o -name "footer.htm" \) | while read -r f; do
+    if ! grep -q "By Luckychen" "$f"; then
+        sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$f" 2>/dev/null || true
+    fi
+done
 
 # 3. 彻底清理 SSR-Plus 与残缺 3proxy（零 GCC 报错保障）
 rm -rf feeds/kenzo/luci-app-ssr-plus
@@ -58,7 +71,7 @@ if [ -f "feeds/istore/luci/luci-app-store/Makefile" ]; then
     sed -i 's/+opkg//g' feeds/istore/luci/luci-app-store/Makefile
 fi
 
-# 5.6 原生注入全中文「系统 -> 关机」与「系统 -> 定时重启」面板（100% 解决第三方源缺失/不兼容问题）
+# 5.6 原生注入全中文「系统 -> 关机」与「系统 -> 定时重启」面板
 rm -rf feeds/kenzo/luci-app-poweroff* feeds/small/luci-app-poweroff* package/luci-app-poweroff*
 rm -rf feeds/kenzo/luci-app-autoreboot* feeds/small/luci-app-autoreboot* package/luci-app-autoreboot*
 
@@ -586,10 +599,13 @@ uci set system.@system[0].timezone='CST-8'
 uci commit luci
 uci commit system
 
-# 7.2 By Luckychen 个性化签名（系统信息 + Argon 3.0 footer.ut）
+# 7.2 By Luckychen 个性化签名（系统信息 + Argon 3.0 footer.ut + LuCI 状态页固件版本）
 sed -i 's/DISTRIB_DESCRIPTION=.*/DISTRIB_DESCRIPTION="OpenWrt 25.12 Custom By Luckychen"/g' /etc/openwrt_release 2>/dev/null || true
 sed -i 's/PRETTY_NAME=.*/PRETTY_NAME="OpenWrt 25.12 Custom By Luckychen"/g' /etc/os-release 2>/dev/null || true
-for footer in $(find /usr/share/ucode /www/luci-static -name "footer.ut" 2>/dev/null); do
+if [ -f /usr/lib/lua/luci/version.lua ]; then
+    sed -i 's/distname.*/distname = "OpenWrt By Luckychen"/g' /usr/lib/lua/luci/version.lua 2>/dev/null || true
+fi
+for footer in $(find /usr/share/ucode /www/luci-static -name "footer.ut" -o -name "footer.htm" 2>/dev/null); do
     if ! grep -q "By Luckychen" "$footer"; then
         sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$footer" 2>/dev/null || true
     fi
