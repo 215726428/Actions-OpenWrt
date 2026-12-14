@@ -1,6 +1,6 @@
 #!/bin/bash
 #=================================================
-# Description: OpenWrt 25.12 DIY script part 2 (Top-Menu Material/Design + Argon 3.0 + Pure Chinese, By Luckychen)
+# Description: OpenWrt 25.12 DIY script part 2 (Top-Menu Material + Argon 3.0 + Pure Chinese, By Luckychen)
 # Author: Luckychen
 #=================================================
 
@@ -15,23 +15,21 @@ if [ -f package/base-files/files/etc/banner ]; then
     echo " Custom Firmware By Luckychen (OpenWrt 25.12 x86_64)" >> package/base-files/files/etc/banner
 fi
 
-# 2. 替换最新 Argon 3.0 主题（彻底移除旧版 argon-config），并确保顶部菜单主题 Design & Material 存在
+# 2. 替换最新 Argon 3.0 主题（彻底移除旧版 argon-config 与报废的 luci-theme-design）
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/kenzo/luci-theme-argon
 rm -rf feeds/kenzo/luci-app-argon-config
 rm -rf feeds/small/luci-app-argon-config
+rm -rf feeds/kenzo/luci-theme-design
+rm -rf feeds/small/luci-theme-design
 rm -rf package/luci-theme-argon
 rm -rf package/luci-app-argon-config
+rm -rf package/luci-theme-design
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
 rm -rf package/luci-theme-argon/luci-app-argon-config
 
-# 确保现代扁平顶部菜单主题 luci-theme-design 存在（保留 kenzo 源版本或从官方仓库克隆）
-if [ ! -d "feeds/kenzo/luci-theme-design" ] && [ ! -d "package/luci-theme-design" ]; then
-    git clone --depth=1 https://github.com/0x676e67/luci-theme-design.git package/luci-theme-design 2>/dev/null || true
-fi
-
-# 编译期直接写入所有主题（Material / Design / Argon 3.0 / Bootstrap）页脚签名
-for footer in $(find package/ feeds/luci/ feeds/kenzo/ -name "footer.ut" -o -name "footer.htm" 2>/dev/null); do
+# 编译期直接写入所有主题（Material / Argon 3.0 / Bootstrap）页脚签名
+for footer in $(find package/ feeds/luci/ -name "footer.ut" -o -name "footer.htm" 2>/dev/null); do
     if ! grep -q "By Luckychen" "$footer"; then
         sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$footer" 2>/dev/null || true
     fi
@@ -579,7 +577,7 @@ mkdir -p package/base-files/files/etc/uci-defaults
 cat << 'EOF' > package/base-files/files/etc/uci-defaults/99-luckychen-init
 #!/bin/sh
 
-# 7.1 精准注册并锁定简体中文 zh-cn、默认顶部菜单主题 Material（可在后台随时切换 Design / Argon / Bootstrap）与上海时区
+# 7.1 精准注册并锁定简体中文 zh-cn、默认顶部菜单主题 Material（可在后台随时切换 Argon / Bootstrap）与上海时区
 uci set luci.languages.zh_cn='简体中文 (Chinese Simplified)'
 uci set luci.main.lang='zh_cn'
 uci set luci.main.mediaurlbase='/luci-static/material'
