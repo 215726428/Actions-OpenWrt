@@ -1,20 +1,21 @@
 #!/bin/bash
 #=================================================
-# Description: OpenWrt 25.12 DIY script part 2 (After Update & Install feeds)
+# Description: OpenWrt 25.12 DIY script part 2 (Top-Menu Material/Design + Argon 3.0 + Pure Chinese, By Luckychen)
 # Author: Luckychen
 #=================================================
 
-# 1. 默认 IP 与系统定制标识（同时直接在源码中注入 By Luckychen 签名，杜绝运行时 sed 遗漏）
+# 1. 默认 IP 与主机名
 sed -i 's/192.168.1.1/10.0.0.2/g' package/base-files/files/bin/config_generate
 sed -i 's/OpenWrt/OpenWrt_CCL/g' package/base-files/files/bin/config_generate
 
-# 1.1 编译期直接修改 base-files 发行版描述、版本模板与 include/version.mk（状态概览页「固件版本」栏原生显示 By Luckychen）
-find package/base-files/ -type f \( -name "openwrt_release" -o -name "os-release" -o -name "banner" \) -exec sed -i 's/OpenWrt %V/OpenWrt %V Custom By Luckychen/g' {} + 2>/dev/null || true
-if [ -f "include/version.mk" ]; then
-    sed -i 's/VERSION_DIST:=OpenWrt/VERSION_DIST:=OpenWrt By Luckychen/g' include/version.mk
+# 1.1 编译期源码级写入 By Luckychen 签名（同时覆盖版本栏、os-release 与 SSH 横幅）
+sed -i 's/^VERSION_DIST:=.*/VERSION_DIST:=OpenWrt By Luckychen/g' include/version.mk
+sed -i 's/DISTRIB_DESCRIPTION=.*/DISTRIB_DESCRIPTION="OpenWrt 25.12 Custom By Luckychen"/g' package/base-files/files/etc/openwrt_release 2>/dev/null || true
+if [ -f package/base-files/files/etc/banner ]; then
+    echo " Custom Firmware By Luckychen (OpenWrt 25.12 x86_64)" >> package/base-files/files/etc/banner
 fi
 
-# 2. 替换最新 Argon 3.0 主题（内置配置中心，彻底移除所有源里的旧版 luci-app-argon-config）
+# 2. 替换最新 Argon 3.0 主题（彻底移除旧版 argon-config），并确保顶部菜单主题 Design & Material 存在
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/kenzo/luci-theme-argon
 rm -rf feeds/kenzo/luci-app-argon-config
@@ -23,28 +24,30 @@ rm -rf package/luci-theme-argon
 rm -rf package/luci-app-argon-config
 git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
 rm -rf package/luci-theme-argon/luci-app-argon-config
-find feeds/ package/ -maxdepth 4 -type d -name "*argon-config*" -exec rm -rf {} + 2>/dev/null || true
 
-# 2.1 编译期直接在 Argon 3.0 与 LuCI 基础页面页脚模板中注入 By Luckychen 签名
-find package/luci-theme-argon feeds/luci -type f \( -name "footer.ut" -o -name "footer.htm" \) | while read -r f; do
-    if ! grep -q "By Luckychen" "$f"; then
-        sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$f" 2>/dev/null || true
+# 确保现代扁平顶部菜单主题 luci-theme-design 存在（保留 kenzo 源版本或从官方仓库克隆）
+if [ ! -d "feeds/kenzo/luci-theme-design" ] && [ ! -d "package/luci-theme-design" ]; then
+    git clone --depth=1 https://github.com/0x676e67/luci-theme-design.git package/luci-theme-design 2>/dev/null || true
+fi
+
+# 编译期直接写入所有主题（Material / Design / Argon 3.0 / Bootstrap）页脚签名
+for footer in $(find package/ feeds/luci/ feeds/kenzo/ -name "footer.ut" -o -name "footer.htm" 2>/dev/null); do
+    if ! grep -q "By Luckychen" "$footer"; then
+        sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$footer" 2>/dev/null || true
     fi
 done
 
-# 3. 彻底清理 SSR-Plus 与残缺 3proxy（零 GCC 报错保障）
-rm -rf feeds/kenzo/luci-app-ssr-plus
-rm -rf feeds/kenzo/3proxy
-rm -rf feeds/small/luci-app-ssr-plus
-rm -rf feeds/small/3proxy
-rm -rf package/network/services/3proxy
+# 3. 彻底清理 SSR-Plus、3proxy 及不需要的 iStore/DiskMan（消除前端渲染拖慢与多余体积）
+rm -rf feeds/kenzo/luci-app-ssr-plus feeds/small/luci-app-ssr-plus
+rm -rf feeds/kenzo/3proxy feeds/small/3proxy package/network/services/3proxy
+rm -rf feeds/kenzo/luci-app-store feeds/kenzo/quickstart feeds/kenzo/luci-lib-taskd feeds/kenzo/taskd feeds/kenzo/luci-app-diskman
 
 # 4. 确保 Lucky 全能反代与 DDNS 存在
 if [ ! -d "feeds/kenzo/luci-app-lucky" ] && [ ! -d "feeds/kenzo/lucky" ]; then
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/luci-app-lucky
 fi
 
-# 5. 核心排雷：锁定 small 源 sing-box (1.15.0_alpha18)，彻底清除旧版 1.14.3 与 libcronet/NAIVE_OUTBOUND
+# 5. 核心排雷：锁定 small 源 sing-box (1.15.0_alpha18)，彻底清除旧版与 libcronet/NAIVE_OUTBOUND
 mkdir -p /tmp/singbox_keep
 if [ -d "feeds/small/sing-box" ]; then
     cp -rf feeds/small/sing-box/* /tmp/singbox_keep/
@@ -60,26 +63,6 @@ rm -rf /tmp/singbox_keep
 sed -i '/libcronet/d' feeds/packages/net/sing-box/Makefile
 sed -i '/NAIVE_OUTBOUND/d' feeds/packages/net/sing-box/Makefile
 sed -i 's/+libcronet//g; s/with_cronet//g; s/with_naive_outbound//g; s/default y if PACKAGE_sing-box-full/default n/g' feeds/packages/net/sing-box/Makefile
-
-# 5.5 排雷：确保 iStore 应用商店与 DiskMan 依赖完整且直接放入 package/ 顶层确保 100% 编入固件
-rm -rf feeds/kenzo/luci-app-store feeds/kenzo/quickstart feeds/kenzo/luci-lib-taskd feeds/kenzo/taskd feeds/kenzo/luci-app-diskman
-rm -rf package/istore_custom
-mkdir -p package/istore_custom
-
-for pkg_dir in \
-    feeds/istore/luci/luci-app-store \
-    feeds/nas/quickstart \
-    feeds/nas_luci/luci-app-quickstart \
-    feeds/nas_luci/luci-lib-taskd \
-    feeds/nas/taskd \
-    feeds/nas_luci/luci-lib-xterm \
-    feeds/nas_luci/luci-app-diskman; do
-    if [ -d "$pkg_dir" ]; then
-        cp -rf "$pkg_dir" package/istore_custom/
-    fi
-done
-
-find package/istore_custom/ -name "Makefile" -exec sed -i 's/+opkg//g; s/luci-lib-ipkg//g' {} + 2>/dev/null || true
 
 # 5.6 原生注入全中文「系统 -> 关机」与「系统 -> 定时重启」面板
 rm -rf feeds/kenzo/luci-app-poweroff* feeds/small/luci-app-poweroff* package/luci-app-poweroff*
@@ -248,9 +231,7 @@ return m
 EOF
 
 # 6. 原生注入全中文 VPN -> ZeroTier 控制面板
-rm -rf feeds/kenzo/luci-app-zerotier*
-rm -rf feeds/small/luci-app-zerotier*
-rm -rf package/luci-app-zerotier*
+rm -rf feeds/kenzo/luci-app-zerotier* feeds/small/luci-app-zerotier* package/luci-app-zerotier*
 
 mkdir -p package/luci-app-zerotier-custom/luasrc/controller
 mkdir -p package/luci-app-zerotier-custom/luasrc/model/cbi/zerotier
@@ -336,9 +317,7 @@ XHR.poll(3, '<%=url([[admin]], [[vpn]], [[zerotier]], [[status]])%>', null,
 EOF
 
 # 6.5 原生注入全中文 VPN -> Tailscale 启停开关与网页授权绑定面板
-rm -rf feeds/kenzo/luci-app-tailscale*
-rm -rf feeds/small/luci-app-tailscale*
-rm -rf package/luci-app-tailscale*
+rm -rf feeds/kenzo/luci-app-tailscale* feeds/small/luci-app-tailscale* package/luci-app-tailscale*
 
 mkdir -p package/luci-app-tailscale-custom/luasrc/controller
 mkdir -p package/luci-app-tailscale-custom/luasrc/model/cbi/tailscale
@@ -600,38 +579,32 @@ mkdir -p package/base-files/files/etc/uci-defaults
 cat << 'EOF' > package/base-files/files/etc/uci-defaults/99-luckychen-init
 #!/bin/sh
 
-# 7.1 语言、主题与上海时区（兼容 OpenWrt 25.12 新版 zh_Hans 与旧版 zh_cn）
-if uci -q get luci.languages.zh_Hans >/dev/null 2>&1; then
-    uci set luci.main.lang='zh_Hans'
-else
-    uci set luci.languages.zh_Hans='简体中文 (Chinese Simplified)'
-    uci set luci.main.lang='zh_Hans'
-fi
-uci set luci.main.mediaurlbase='/luci-static/argon'
+# 7.1 精准注册并锁定简体中文 zh-cn、默认顶部菜单主题 Material（可在后台随时切换 Design / Argon / Bootstrap）与上海时区
+uci set luci.languages.zh_cn='简体中文 (Chinese Simplified)'
+uci set luci.main.lang='zh_cn'
+uci set luci.main.mediaurlbase='/luci-static/material'
 uci set system.@system[0].hostname='OpenWrt_CCL'
 uci set system.@system[0].zonename='Asia/Shanghai'
 uci set system.@system[0].timezone='CST-8'
 uci commit luci
 uci commit system
 
-# 7.2 By Luckychen 个性化签名（系统信息 + Argon 3.0 footer.ut + LuCI 状态页固件版本）
+# 7.2 永久写入 By Luckychen 个性化签名（确保状态概览页「固件版本」栏与页脚同时显示）
 sed -i 's/DISTRIB_DESCRIPTION=.*/DISTRIB_DESCRIPTION="OpenWrt 25.12 Custom By Luckychen"/g' /etc/openwrt_release 2>/dev/null || true
 sed -i 's/PRETTY_NAME=.*/PRETTY_NAME="OpenWrt 25.12 Custom By Luckychen"/g' /etc/os-release 2>/dev/null || true
-if [ -f /usr/lib/lua/luci/version.lua ]; then
-    sed -i 's/distname.*/distname = "OpenWrt By Luckychen"/g' /usr/lib/lua/luci/version.lua 2>/dev/null || true
-fi
 for footer in $(find /usr/share/ucode /www/luci-static -name "footer.ut" -o -name "footer.htm" 2>/dev/null); do
     if ! grep -q "By Luckychen" "$footer"; then
         sed -i 's|Powered by|Custom Firmware By Luckychen \| Powered by|g' "$footer" 2>/dev/null || true
     fi
 done
 
-# 7.3 uhttpd 高并发提速（消除 LuCI “加载视图”慢卡顿）
+# 7.3 彻底解除 uhttpd 默认 3 并发限制并开启长连接提速（根治 LuCI “加载视图”慢卡顿）
 uci set uhttpd.main.max_requests='200'
 uci set uhttpd.main.max_connections='200'
 uci set uhttpd.main.script_timeout='60'
 uci set uhttpd.main.network_timeout='30'
 uci set uhttpd.main.tcp_keepalive='1'
+uci set uhttpd.main.http_keepalive='20'
 uci commit uhttpd
 
 # 7.4 固化双 IP（10.0.0.2 + 浮动网关 10.0.0.250）及旁路由参数
@@ -670,7 +643,7 @@ uci add_list firewall.@zone[0].network='lan_vip'
 uci add_list firewall.@zone[0].network='tailscale'
 uci commit firewall
 
-# 7.7 清理不存在的第三方远程 apk 源（消除 apk 缓存警告与网页软件管理卡顿）
+# 7.7 清理不存在的第三方远程 apk 源（消除 apk 警告与页面后台检测阻塞）
 if [ -f /etc/apk/repositories ]; then
     sed -i '/file:/d' /etc/apk/repositories
     sed -i '/istore\|kenzo\|momo\|nas\|nikki\|oaf\|small/d' /etc/apk/repositories
@@ -693,18 +666,18 @@ for svc in passwall passwall2 homeproxy openclash momo nikki mosdns zerotier luc
     fi
 done
 
-# 7.9 清理旧版 LuCI 缓存防止首次打开转圈
+# 7.9 清理旧版 LuCI 缓存并重建中文翻译索引
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/
 
 exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-luckychen-init
 
-# 8. 刷新 package/ 顶层索引，确保新版 sing-box、iStore、DiskMan 与所有自定义面板被 make defconfig 识别
+# 8. 刷新 package/ 顶层索引
 ./scripts/feeds update -i
 ./scripts/feeds install -a -f
 
-# 9. 编译前自检断言（含防 apk 冲突、防旧版 argon-config、iStore、zh_Hans 及关机/定时重启校验）
+# 9. 编译前自检断言
 if grep -rnE "libcronet|NAIVE_OUTBOUND" feeds/packages/net/sing-box/Makefile 2>/dev/null; then
     echo "ERROR: sing-box Makefile 仍残留 libcronet/NAIVE_OUTBOUND 依赖！" && exit 1
 fi
@@ -713,9 +686,6 @@ if ! grep -q "1\.15\." feeds/packages/net/sing-box/Makefile; then
 fi
 if [ -f "package/luci-app-tailscale-custom/root/etc/config/tailscale" ]; then
     echo "ERROR: 检测到与官方 tailscale 冲突的 /etc/config/tailscale 文件！" && exit 1
-fi
-if [ ! -d "package/istore_custom/luci-app-store" ]; then
-    echo "ERROR: iStore (luci-app-store) 未复制到 package/istore_custom！" && exit 1
 fi
 if [ ! -f "package/luci-app-poweroff-custom/Makefile" ] || [ ! -f "package/luci-app-autoreboot-custom/Makefile" ]; then
     echo "ERROR: 自定义 关机/定时重启 LuCI 面板生成不完整！" && exit 1
