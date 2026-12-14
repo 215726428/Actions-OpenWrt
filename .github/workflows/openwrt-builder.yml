@@ -1,4 +1,4 @@
-name: Build OpenWrt 25.12 Custom Firmware (By Luckychen)
+name: Build OpenWrt 25.12 Pure Custom Firmware (By Luckychen)
 
 on:
   workflow_dispatch:
@@ -39,7 +39,7 @@ jobs:
           sudo chown -R $USER:$GROUPS /workdir
           git clone --depth=1 -b $REPO_BRANCH $REPO_URL /workdir/openwrt
 
-      - name: Run diy-part1.sh (Configure feeds)
+      - name: Run diy-part1.sh (Configure clean feeds)
         working-directory: /workdir/openwrt
         run: |
           cp -f $GITHUB_WORKSPACE/diy-part1.sh ./diy-part1.sh
@@ -52,19 +52,17 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Run diy-part2.sh (Patch sing-box, iStore, Argon 3.0 & VPN panels)
+      - name: Run diy-part2.sh (Patch sing-box, Chinese, Argon 3.0 & VPN/System panels)
         working-directory: /workdir/openwrt
         run: |
           cp -f $GITHUB_WORKSPACE/diy-part2.sh ./diy-part2.sh
           chmod +x ./diy-part2.sh
           ./diy-part2.sh
 
-      - name: Load .config and enforce 2048MB RootFS + 64MB Kernel + zh_Hans
+      - name: Load .config and enforce 2048MB RootFS + 64MB Kernel + Pure Chinese
         working-directory: /workdir/openwrt
         run: |
           cp -f $GITHUB_WORKSPACE/.config ./.config
-          # Auto-mirror all -zh-cn entries to -zh_Hans so both 25.12 official & 3rd-party i18n packages compile
-          grep -o 'CONFIG_PACKAGE_luci-i18n-[^=]*-zh-cn=y' .config | sed 's/-zh-cn=y/-zh_Hans=y/g' >> .config
           sed -i '/CONFIG_TARGET_ROOTFS_PARTSIZE/d' .config
           sed -i '/CONFIG_TARGET_KERNEL_PARTSIZE/d' .config
           sed -i '/CONFIG_PACKAGE_luci-app-argon-config/d' .config
@@ -72,15 +70,13 @@ jobs:
           sed -i '/CONFIG_PACKAGE_SING_BOX_BUILD_NAIVE_OUTBOUND/d' .config
           echo 'CONFIG_TARGET_KERNEL_PARTSIZE=64' >> .config
           echo 'CONFIG_TARGET_ROOTFS_PARTSIZE=2048' >> .config
-          echo 'CONFIG_LUCI_LANG_zh_Hans=y' >> .config
           echo '# CONFIG_PACKAGE_luci-app-argon-config is not set' >> .config
           echo '# CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn is not set' >> .config
-          echo '# CONFIG_PACKAGE_luci-i18n-argon-config-zh_Hans is not set' >> .config
           make defconfig
-          # Double-lock partition sizes & verify core packages after defconfig
+          # Double-lock partition sizes after defconfig
           sed -i 's/CONFIG_TARGET_KERNEL_PARTSIZE=.*/CONFIG_TARGET_KERNEL_PARTSIZE=64/g' .config
           sed -i 's/CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=2048/g' .config
-          grep -E "PARTSIZE|LUCI_LANG|luci-i18n-base|luci-app-store|luci-app-diskman|luci-app-lucky|luci-theme-argon|argon-config|poweroff-custom|autoreboot-custom" .config
+          grep -E "PARTSIZE|luci-i18n-base|luci-app-lucky|luci-theme-argon|argon-config|poweroff-custom|autoreboot-custom" .config
 
       - name: Download source packages
         working-directory: /workdir/openwrt
@@ -97,7 +93,7 @@ jobs:
       - name: Organize and upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OpenWrt_25.12_x86_64_By_Luckychen_2GB
+          name: OpenWrt_25.12_x86_64_Pure_By_Luckychen_2GB
           path: |
             /workdir/openwrt/bin/targets/x86/64/*combined-efi*
             /workdir/openwrt/bin/targets/x86/64/*.manifest
